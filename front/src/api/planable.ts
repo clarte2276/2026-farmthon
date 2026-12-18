@@ -7,6 +7,16 @@ export interface PolicyCitation {
   summary?: string;
 }
 
+export interface LocalProgram {
+  title: string;
+  org: string;
+  place: string;
+  schedule: string;
+  fee: string;
+  status: string;
+  apply_url: string;
+}
+
 export interface CandidateItem {
   id: string;
   title: string;
@@ -22,6 +32,7 @@ export interface CandidateItem {
   device_id?: string | null;
   service_id?: string | null;
   policy_citation?: PolicyCitation | null;
+  local_programs?: LocalProgram[];
 }
 
 export interface PlanItem {
@@ -34,6 +45,7 @@ export interface PlanItem {
   ontology_badges: string[];
   max_count?: number;
   count_kind?: "regular" | "experience" | "mobility" | "single";
+  local_programs?: LocalProgram[];
 }
 
 export interface PlanOption {
@@ -272,6 +284,7 @@ export interface CounselorReportData {
       unit_price: number | null;
       subtotal: number | null;
       badges: string[];
+      local_programs?: LocalProgram[];
     }[];
     expected_changes: string[];
     policy_checklist: ChecklistItem[];
@@ -338,7 +351,7 @@ export const fetchSharedPlan = (shareCode: string) =>
     snapshot?: {
       budget: Pick<SessionState["budget"], "months" | "target_budget" | "total_limit">;
       plan: (Pick<PlanOption, "name" | "total_cost" | "remaining_budget"> & {
-        items: Pick<PlanItem, "title" | "count" | "unit_label" | "unit_price">[];
+        items: Pick<PlanItem, "title" | "count" | "unit_label" | "unit_price" | "local_programs">[];
       }) | null;
     };
     counselor_report?: CounselorReportData;

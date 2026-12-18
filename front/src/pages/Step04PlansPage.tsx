@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Info, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronUp, Info, MapPin, RefreshCw, Sparkles } from "lucide-react";
 import { formatWon } from "../api/client";
 import { composePlans, getSession, type AgentResponseSource } from "../api/planable";
 import { AgentReplySource } from "../components/common/AgentReplySource";
 import { DonutBudgetChart } from "../components/common/DonutBudgetChart";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
+import { LocalProgramList } from "../components/common/LocalProgramList";
 import { Ontori } from "../components/common/Ontori";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { PlanTabs } from "../components/common/PlanTabs";
@@ -29,6 +30,7 @@ export const Step04PlansPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [source, setSource] = useState<AgentResponseSource>();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [expandedItemIdx, setExpandedItemIdx] = useState<number | null>(null);
   const [steps, setSteps] = useState<ProgressStepItem[]>([
     { step: 1, label: "고른 활동 정리하기", status: "active" },
     { step: 2, label: "활동에 맞는 횟수 정하기", status: "pending" },
@@ -38,6 +40,7 @@ export const Step04PlansPage: React.FC = () => {
   const plans = session?.plans || [];
   const targetBudget =
     session?.budget?.target_budget ?? session?.budget?.total_limit ?? 0;
+  const regionLabel = [session?.profile?.sido, session?.profile?.sigungu].filter(Boolean).join(" ");
 
   const runCompose = async () => {
     if (!session || inFlight.current) return;
@@ -159,7 +162,14 @@ export const Step04PlansPage: React.FC = () => {
             <AgentReplySource source={source} />
           </div>
           {/* 3 Combination Tabs */}
-          <PlanTabs plans={plans} activeIndex={activePlanIndex} onSelect={setActivePlanIndex} />
+          <PlanTabs
+            plans={plans}
+            activeIndex={activePlanIndex}
+            onSelect={(idx) => {
+              setActivePlanIndex(idx);
+              setExpandedItemIdx(null);
+            }}
+          />
 
           {/* Plan summary header */}
           <div className="rounded-2xl bg-peach/70 border border-acc/30 p-4">
@@ -172,42 +182,90 @@ export const Step04PlansPage: React.FC = () => {
 
           {/* Items breakdown */}
           <section className="rounded-2xl border border-line bg-white p-4">
-            <h3 className="text-xs font-extrabold text-ink mb-3">이렇게 이용해요</h3>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs font-extrabold text-ink">이렇게 이용해요</h3>
+              <span className="text-[11px] text-muted">활동을 누르면 지역 프로그램이 열려요</span>
+            </div>
             <div className="space-y-3">
-              {active.items.map((it, idx) => (
-                <div
-                  key={idx}
-                  className="pb-3 border-b border-line last:border-b-0 last:pb-0"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${SOURCE_TYPE_META[it.source_type].badgeClass}`}
-                        >
-                          {SOURCE_TYPE_META[it.source_type].label}
-                        </span>
-                        <span className="text-sm font-extrabold text-ink">{it.title}</span>
+              {active.items.map((it, idx) => {
+                const isActivity = it.source_type === "activity";
+                const isOpen = expandedItemIdx === idx;
+                const progCount = it.local_programs?.length || 0;
+                return (
+                  <div
+                    key={idx}
+                    className="pb-3 border-b border-line last:border-b-0 last:pb-0"
+                  >
+                    {isActivity ? (
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => setExpandedItemIdx(isOpen ? null : idx)}
+                        className="w-full text-left"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${SOURCE_TYPE_META[it.source_type].badgeClass}`}
+                              >
+                                {SOURCE_TYPE_META[it.source_type].label}
+                              </span>
+                              <span className="text-sm font-extrabold text-ink">{it.title}</span>
+                            </div>
+                            <div className="text-[11px] text-muted mt-0.5">
+                              {it.unit_price != null && it.unit_price > 0
+                                ? `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`
+                                : `${it.count}${it.unit_label}`}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-sm font-extrabold text-pri">
+                              {itemCostLabel(it, it.count)}
+                            </div>
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-trust mt-0.5">
+                              <MapPin className="w-3 h-3" />
+                              {progCount > 0 ? `지역 프로그램 ${progCount}건` : "지역 프로그램"}
+                              {isOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    ) : (
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${SOURCE_TYPE_META[it.source_type].badgeClass}`}
+                            >
+                              {SOURCE_TYPE_META[it.source_type].label}
+                            </span>
+                            <span className="text-sm font-extrabold text-ink">{it.title}</span>
+                          </div>
+                          <div className="text-[11px] text-muted mt-0.5">
+                            {it.unit_price != null && it.unit_price > 0
+                              ? `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`
+                              : `${it.count}${it.unit_label}`}
+                          </div>
+                        </div>
+                        <div className="text-sm font-extrabold text-pri shrink-0">
+                          {itemCostLabel(it, it.count)}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-muted mt-0.5">
-                        {it.unit_price != null && it.unit_price > 0
-                          ? `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`
-                          : `${it.count}${it.unit_label}`}
+                    )}
+                    {it.ontology_badges && it.ontology_badges.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {it.ontology_badges.map((b, bi) => (
+                          <OntologyBadge key={bi} label={b} />
+                        ))}
                       </div>
-                    </div>
-                    <div className="text-sm font-extrabold text-pri shrink-0">
-                      {itemCostLabel(it, it.count)}
-                    </div>
+                    )}
+                    {isActivity && isOpen && (
+                      <LocalProgramList programs={it.local_programs} regionLabel={regionLabel} />
+                    )}
                   </div>
-                  {it.ontology_badges && it.ontology_badges.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      {it.ontology_badges.map((b, bi) => (
-                        <OntologyBadge key={bi} label={b} />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 

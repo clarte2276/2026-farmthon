@@ -1,19 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, MapPin, RefreshCw } from "lucide-react";
 import {
   getSession,
   streamRecommendCandidates,
   type AgentResponseSource,
   type CandidateItem,
-  type PolicyCitation,
 } from "../api/planable";
 import { AgentReplySource } from "../components/common/AgentReplySource";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
+import { LocalProgramList } from "../components/common/LocalProgramList";
 import { Ontori } from "../components/common/Ontori";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
-import { citationLabel, SOURCE_TYPE_META, unitCostLabel } from "../planPresentation";
+import { SOURCE_TYPE_META, unitCostLabel } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 const TABS: { id: "all" | CandidateItem["source_type"]; label: string }[] = [
@@ -45,11 +45,12 @@ export const Step03CandidatesPage: React.FC = () => {
   const [source, setSource] = useState<AgentResponseSource>();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | CandidateItem["source_type"]>("all");
-  const [citationModal, setCitationModal] = useState<PolicyCitation | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [progressSteps, setProgressSteps] = useState(RECOMMENDATION_STEPS);
 
   const candidates = session?.candidates || [];
   const reviewNotice = session?.ontology_context.candidate_review_notice;
+  const regionLabel = [session?.profile?.sido, session?.profile?.sigungu].filter(Boolean).join(" ");
 
   const runRecommend = async () => {
     if (!session || inFlight.current) return;
@@ -203,6 +204,9 @@ export const Step03CandidatesPage: React.FC = () => {
           <div className="space-y-3">
             {visibleCandidates.map((c) => {
               const sel = selectedCandidateIds.includes(c.id);
+              const isActivity = c.source_type === "activity";
+              const isOpen = expandedId === c.id;
+              const progCount = c.local_programs?.length || 0;
               return (
                 <div
                   key={c.id}
@@ -250,66 +254,45 @@ export const Step03CandidatesPage: React.FC = () => {
                     ))}
                   </div>
 
-                  {/* Price + Policy Citation chip */}
+                  {/* Price + Local Program Expander (activities only) */}
                   <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-black/10 pl-7 text-xs">
                     <span className="font-extrabold text-pri">
                       {unitCostLabel(c)}
                     </span>
 
-                    {c.policy_citation && (
+                    {isActivity && (
                       <button
                         type="button"
+                        aria-expanded={isOpen}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setCitationModal(c.policy_citation || null);
+                          setExpandedId(isOpen ? null : c.id);
                         }}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-trust underline underline-offset-2"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-trust"
                       >
-                        <BookOpen className="w-3 h-3" /> 정책 근거 보기
+                        <MapPin className="w-3 h-3" />
+                        <span>
+                          {progCount > 0 ? `지역 프로그램 ${progCount}건` : "지역 프로그램 보기"}
+                        </span>
+                        {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     )}
                   </div>
+
+                  {isActivity && isOpen && (
+                    <div
+                      className="pl-7"
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <LocalProgramList programs={c.local_programs} regionLabel={regionLabel} />
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         </>
-      )}
-
-      {/* Policy Citation Bottom Sheet */}
-      {citationModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center"
-          onClick={() => setCitationModal(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="참고한 사업 안내"
-            className="w-full max-w-[440px] bg-white rounded-t-2xl p-5 safe-bottom shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-extrabold text-trust bg-mint px-2.5 py-1 rounded-full">
-                참고한 사업 안내
-              </span>
-              <button
-                type="button"
-                aria-label="닫기"
-                onClick={() => setCitationModal(null)}
-                className="p-2 text-muted hover:text-ink"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <h3 className="text-sm font-extrabold text-ink">
-              {citationLabel(citationModal)}
-            </h3>
-            <p className="text-xs text-ink/80 bg-canvas border border-line rounded-xl p-3 mt-2.5 leading-relaxed">
-              {citationModal.summary}
-            </p>
-          </div>
-        </div>
       )}
     </MobileShell>
   );

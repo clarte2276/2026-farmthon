@@ -2,6 +2,7 @@ import React from "react";
 import { formatWon } from "../../api/client";
 import type { CounselorReportData } from "../../api/planable";
 import { PENDING_COST_NOTE } from "../../planPresentation";
+import { ProgramApplyLinks } from "./LocalProgramList";
 
 interface CounselorReportProps {
   report: CounselorReportData;
@@ -217,6 +218,7 @@ export const CounselorReport: React.FC<CounselorReportProps> = ({ report, classN
                     {it.badges.length > 0 && (
                       <div className="text-[10px] text-muted mt-0.5">{it.badges.join(" · ")}</div>
                     )}
+                    <ProgramApplyLinks programs={it.local_programs} />
                   </td>
                   <td className="border border-line px-2 py-1.5 text-center whitespace-nowrap">{it.source_type_label}</td>
                   <td className="border border-line px-2 py-1.5 text-right whitespace-nowrap">
