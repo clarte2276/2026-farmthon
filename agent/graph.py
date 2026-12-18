@@ -7,6 +7,7 @@ from typing import Literal, Optional
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from agent.nodes.candidate_review import candidate_policy_retriever_node, candidate_reviewer_node
 from agent.nodes import (
     budget_guard_node,
     candidate_recommender_node,
@@ -19,7 +20,7 @@ from agent.nodes import (
     supervisor_node,
     vision_interviewer_node,
 )
-from agent.nodes.supervisor import STAGE_TO_AGENT
+from agent.nodes.supervisor import STAGE_TO_AGENT, recommendation_supervisor_node
 from agent.state import PlanableAgentState
 
 
@@ -56,6 +57,10 @@ def route_budget_check(state: PlanableAgentState) -> Literal["recompose", "done"
     return "done"
 
 
+def route_recommendation_review(state: PlanableAgentState) -> str:
+    return state["next_agent"]
+
+
 def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = None):
     """Compile the Neuro-Symbolic Multi-Agent Planable StateGraph."""
     builder = StateGraph(PlanableAgentState)
@@ -65,6 +70,9 @@ def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = 
     builder.add_node("vision_interviewer", vision_interviewer_node)
     builder.add_node("ontology_enricher", ontology_enricher_node)
     builder.add_node("candidate_recommender", candidate_recommender_node)
+    builder.add_node("candidate_reviewer", candidate_reviewer_node)
+    builder.add_node("recommendation_supervisor", recommendation_supervisor_node)
+    builder.add_node("candidate_policy_retriever", candidate_policy_retriever_node)
     builder.add_node("plan_composer", plan_composer_node)
     builder.add_node("plan_modifier", plan_modifier_node)
     builder.add_node("budget_guard", budget_guard_node)
@@ -89,7 +97,18 @@ def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = 
     builder.add_edge("profile_validator", END)
     builder.add_edge("vision_interviewer", END)
     builder.add_edge("ontology_enricher", "candidate_recommender")
-    builder.add_edge("candidate_recommender", END)
+    builder.add_edge("candidate_recommender", "candidate_reviewer")
+    builder.add_edge("candidate_reviewer", "recommendation_supervisor")
+    builder.add_conditional_edges(
+        "recommendation_supervisor",
+        route_recommendation_review,
+        {
+            "candidate_recommender": "candidate_recommender",
+            "candidate_policy_retriever": "candidate_policy_retriever",
+            "END": END,
+        },
+    )
+    builder.add_edge("candidate_policy_retriever", "candidate_recommender")
 
     builder.add_edge("plan_composer", "budget_guard")
     builder.add_edge("plan_modifier", "budget_guard")

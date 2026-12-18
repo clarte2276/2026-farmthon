@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections import OrderedDict, deque
+from collections.abc import AsyncIterator
 from typing import Any, Deque, Dict, List
 
 from fastapi import HTTPException, status
@@ -114,6 +115,15 @@ def hydrate_agent_state(
     return state
 
 
+def _stage_config(sess: PlanSession, stage: str) -> Dict[str, Any]:
+    return build_runnable_config(
+        session_id=sess.id,
+        intent_stage=stage,
+        sigungu_code=sess.sigungu_code or None,
+        disability_code=sess.primary_disability or None,
+    )
+
+
 async def run_agent_stage(
     sess: PlanSession,
     stage: str,
@@ -122,14 +132,17 @@ async def run_agent_stage(
 ) -> Dict[str, Any]:
     """Run the compiled LangGraph app asynchronously with LangSmith metadata."""
     graph = get_planable_graph()
-    config = build_runnable_config(
-        session_id=sess.id,
-        intent_stage=stage,
-        sigungu_code=sess.sigungu_code or None,
-        disability_code=sess.primary_disability or None,
-    )
     input_state = hydrate_agent_state(sess, stage, chat_history=chat_history, extra=extra)
-    return await graph.ainvoke(input_state, config=config)
+    return await graph.ainvoke(input_state, config=_stage_config(sess, stage))
+
+
+async def stream_recommendation(sess: PlanSession) -> AsyncIterator[tuple[str, Dict[str, Any]]]:
+    stage = "recommend_candidates"
+    input_state = hydrate_agent_state(sess, stage, chat_history=list(sess.messages))
+    async for mode, data in get_planable_graph().astream(
+        input_state, config=_stage_config(sess, stage), stream_mode=["updates", "values"],
+    ):
+        yield mode, data
 
 
 def sse_event(event_name: str, data: Any) -> str:

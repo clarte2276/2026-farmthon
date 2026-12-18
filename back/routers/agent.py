@@ -23,7 +23,7 @@ from back.routers.plans import public_plan_snapshot
 from back.routers.sessions import clear_confirmation, clear_plans, get_session_or_404, serialize_session
 from back.schemas.plan import ComposePlansRequest, FinalizePlanRequest, ModifyPlanRequest
 from back.schemas.vision import VisionChatRequest
-from back.services.agent_runner import check_rate_limit, run_agent_stage, sse_event
+from back.services.agent_runner import check_rate_limit, run_agent_stage, sse_event, stream_recommendation
 from back.services.plan_view import item_view, plan_view, usable_candidates
 from back.session_access import require_session_write_access, session_expires_at
 
@@ -55,6 +55,20 @@ def _save_recommendation(sess: PlanSession, out: dict[str, Any]) -> None:
     sess.candidates_json = json.dumps(out.get("candidates") or [], ensure_ascii=False)
     sess.ontology_context_json = json.dumps(out.get("ontology_context") or {}, ensure_ascii=False)
     sess.policy_citations_json = json.dumps(out.get("policy_citations") or [], ensure_ascii=False)
+
+
+def _recommendation_payload(sess: PlanSession, out: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "session_id": sess.id,
+        "candidates": [item_view(c) for c in out.get("candidates") or []],
+        "policy_citations": out.get("policy_citations") or [],
+        "assistant_reply": out.get("assistant_reply", ""),
+        "response_source": out.get("response_source", "local_rules"),
+    }
+
+
+def _recommendation_progress(step: int, label: str, status: str) -> str:
+    return sse_event("progress", {"step": step, "label": label, "status": status})
 
 
 if not settings.production:
@@ -143,48 +157,42 @@ async def recommend_candidates(
 
     if not _wants_sse(request, stream):
         out = await run_agent_stage(sess, stage="recommend_candidates", chat_history=list(sess.messages))
-        candidates = out.get("candidates") or []
         _save_recommendation(sess, out)
         await db.commit()
-        return {
-            "session_id": sess.id,
-            "candidates": [item_view(c) for c in candidates],
-            "policy_citations": out.get("policy_citations") or [],
-            "assistant_reply": out.get("assistant_reply", ""),
-            "response_source": out.get("response_source", "local_rules"),
-        }
+        return _recommendation_payload(sess, out)
 
     async def event_gen():
         try:
-            yield sse_event("progress", {"step": 1, "label": "이야기 내용 살펴보기", "status": "active"})
-            await asyncio.sleep(0.15)
-            yield sse_event("progress", {"step": 1, "label": "이야기 내용 살펴보기", "status": "done"})
-            yield sse_event("progress", {"step": 2, "label": "이야기에 맞는 활동과 지원 찾아보기", "status": "active"})
-
+            inspect_label = "이야기 내용 살펴보기"
+            search_label = "이야기에 맞는 활동과 지원 찾아보기"
+            review_label = "빠진 활동이나 도움 확인하기"
+            yield _recommendation_progress(1, inspect_label, "active")
             async with AsyncSessionLocal() as bg_db:
                 bg_sess = await get_session_or_404(bg_db, session_id)
-                out = await run_agent_stage(bg_sess, stage="recommend_candidates", chat_history=list(bg_sess.messages))
-                candidates = out.get("candidates") or []
-                citations = out.get("policy_citations") or []
+                out: dict[str, Any] = {}
+                async for mode, data in stream_recommendation(bg_sess):
+                    if mode == "values":
+                        out = data
+                    elif "supervisor" in data:
+                        yield _recommendation_progress(1, inspect_label, "done")
+                        yield _recommendation_progress(2, search_label, "active")
+                    elif "candidate_recommender" in data:
+                        yield _recommendation_progress(2, search_label, "done")
+                        yield _recommendation_progress(3, review_label, "active")
+                    elif update := data.get("recommendation_supervisor"):
+                        target = update.get("next_agent")
+                        if target == "candidate_policy_retriever":
+                            yield _recommendation_progress(3, "지원 조건 근거 다시 찾아보기", "active")
+                        elif target == "candidate_recommender":
+                            yield _recommendation_progress(3, "빠진 활동과 도움 보완하기", "active")
 
-                yield sse_event("progress", {"step": 2, "label": "이야기에 맞는 활동과 지원 찾아보기", "status": "done"})
-                yield sse_event("progress", {"step": 3, "label": "후보 정리하기", "status": "active"})
-                await asyncio.sleep(0.12)
-
+                if out.get("active_agent") != "recommendation_supervisor" or out.get("next_agent") != "END":
+                    raise RuntimeError("Recommendation ended before review completed.")
                 _save_recommendation(bg_sess, out)
                 await bg_db.commit()
 
-                yield sse_event("progress", {"step": 3, "label": "후보 정리하기", "status": "done"})
-                yield sse_event(
-                    "result",
-                    {
-                        "session_id": bg_sess.id,
-                        "candidates": [item_view(c) for c in candidates],
-                        "policy_citations": citations,
-                        "assistant_reply": out.get("assistant_reply", ""),
-                        "response_source": out.get("response_source", "local_rules"),
-                    },
-                )
+                yield _recommendation_progress(3, review_label, "done")
+                yield sse_event("result", _recommendation_payload(bg_sess, out))
                 yield sse_event("done", {"ok": True})
         except Exception as exc:
             logger.warning("Candidate stream failed (%s)", type(exc).__name__)

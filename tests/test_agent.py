@@ -5,16 +5,18 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
-from agent.config import build_runnable_config, get_openrouter_api_key, has_valid_openrouter_key, is_langsmith_enabled
+from agent.config import _configure_langsmith_env, build_runnable_config, get_openrouter_api_key, has_valid_openrouter_key, is_langsmith_enabled
 from agent.graph import build_planable_graph, get_graph_mermaid
 from agent.llm_quota import OpenRouterQuotaExceeded, reserve_openrouter_call
+from agent.nodes.candidate_review import candidate_reviewer_node
 from agent.nodes.candidate_recommender import ACTIVITY_CATALOG, candidate_recommender_node, ontology_enricher_node
 from agent.nodes.plan_composer import plan_composer_node
 from agent.nodes.plan_modifier import plan_modifier_node
 from agent.ontology_store import get_ontology_store, normalize_disability_code
 from agent.plan_rules import count_kind, limit_counts
-from agent.state import CandidateSelectionOutput, PlanNotesOutput
+from agent.state import CandidateReviewOutput, CandidateSelectionOutput, PlanNotesOutput
 from agent.tools import calculate_personal_budget, search_assistive_devices
 
 
@@ -27,6 +29,22 @@ def test_local_agent_guard_does_not_use_supplied_external_credentials(monkeypatc
     assert not is_langsmith_enabled()
     with pytest.raises(RuntimeError):
         get_openrouter_api_key()
+
+
+def test_langsmith_flag_is_normalized_for_the_sdk(monkeypatch):
+    monkeypatch.setenv("PLANABLE_LOCAL_AGENT_ONLY", "false")
+    monkeypatch.setenv("LANGSMITH_TRACING", "True")
+    monkeypatch.setenv("LANGSMITH_TRACING_V2", "false")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "test-tracer-not-sent")
+    monkeypatch.setenv("LANGSMITH_PROJECT", "test-project")
+    monkeypatch.setenv("LANGCHAIN_PROJECT", "test-project")
+
+    _configure_langsmith_env()
+
+    import os
+
+    assert {os.environ[name] for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2")} == {"true"}
 
 
 def test_openrouter_quota_is_shared_and_exhausted_persistently(tmp_path, monkeypatch):
@@ -357,6 +375,71 @@ def test_candidate_recommender_drops_hallucinated_ontology_items():
     assert len(candidates) == len(res["candidates"]) >= 6
 
 
+def test_reviewer_routes_missing_activity_and_transport_to_one_revision():
+    message = "배드민턴을 해 보고 싶고 바리스타 자격증 공부와 카페 취업 실습에도 관심 있어요. 운동하러 가기 어려워요."
+    out = build_planable_graph(checkpointer=False).invoke({
+        "stage": "recommend_candidates", "messages": [HumanMessage(content=message)],
+    })
+    reviewers = [entry for entry in out["agent_trace"] if entry["agent"] == "candidate_reviewer"]
+    assert [entry["details"]["required_ids"] for entry in reviewers] == [["act_badminton", "act_move"], []]
+    dispatches = [entry["handoff_to"] for entry in out["agent_trace"] if entry["agent"] == "recommendation_supervisor"]
+    assert dispatches == ["candidate_recommender", "END"]
+    candidates = {c["id"]: c for c in out["candidates"]}
+    assert 6 <= len(candidates) <= 9
+    assert candidates["act_move"]["unit_price"] == 13400
+    assert candidates["act_badminton"]["unit_price"] == 10000
+
+
+@pytest.mark.parametrize(("message", "has_match"), [
+    ("전동휠체어 보조기기를 찾아보고 싶어요.", True),
+    ("복지서비스를 알아보고 싶어요.", False),
+])
+def test_review_performs_targeted_policy_retrieval_and_marks_unresolved_evidence(message, has_match):
+    out = build_planable_graph(checkpointer=False).invoke({
+        "stage": "recommend_candidates", "profile": {"primary_disability": "D01"},
+        "messages": [HumanMessage(content=message)],
+    })
+    [lookup] = [entry for entry in out["agent_trace"] if entry["agent"] == "candidate_policy_retriever"]
+    assert lookup["details"]["requested_candidate_ids"]
+    assert out["recommendation_revisions"] == 1
+    assert out["next_agent"] == "END"
+    candidates = {c["id"]: c for c in out["candidates"]}
+    if has_match:
+        matched = lookup["details"]["matched_policy_ids"]
+        assert matched
+        for cid, chunk_id in matched.items():
+            assert candidates[cid]["policy_citation"]["chunk_id"] == chunk_id
+            assert "건강보험" in candidates[cid]["policy_citation"]["program_name"]
+    else:
+        assert not lookup["details"]["matched_policy_ids"]
+        assert out["ontology_context"]["candidate_review_notice"]
+        for cid in lookup["details"]["requested_candidate_ids"]:
+            assert candidates[cid]["policy_citation"] is None
+            assert "지원 조건 확인 필요" in candidates[cid]["ontology_badges"]
+
+
+def test_model_reviewer_accepts_only_known_ids_backed_by_a_user_quote():
+    pool = [
+        {"id": cid, "title": title, "source_type": "activity", "related_to_vision": True}
+        for cid, title in (("act_art", "사진 교실"), ("act_pc", "컴퓨터 수업"))
+    ]
+    fake = MagicMock()
+    fake.with_structured_output.return_value.invoke.return_value = CandidateReviewOutput(missing=[
+        {"candidate_id": "act_art", "user_quote": "사진을 찍고"},
+        {"candidate_id": "act_pc", "user_quote": "코딩을 배우고"},
+    ])
+    with (
+        patch("agent.nodes.candidate_review.has_valid_openrouter_key", return_value=True),
+        patch("agent.nodes.candidate_review.get_openrouter_llm", return_value=fake),
+    ):
+        out = candidate_reviewer_node({
+            "candidate_pool": pool,
+            "messages": [HumanMessage(content="사진을 찍고 싶어요."), AIMessage(content="코딩을 배우고 싶으세요?")],
+        })
+    assert out["recommendation_review"]["model_required_ids"] == ["act_art"]
+    assert out["recommendation_review"]["source"] == "openrouter"
+
+
 def test_composer_leaves_money_and_caps_classes_trials_and_linked_transport():
     selected = ["act_cert", "act_sport", "act_badminton", "act_culture", "act_move"]
     candidates = [{**c, "source_type": "activity"} for c in ACTIVITY_CATALOG]
@@ -415,6 +498,7 @@ def test_runnable_config_langsmith_metadata():
     assert cfg["run_name"] == "planable_compose_plans"
     assert "planable" in cfg["tags"] and "multi-agent" in cfg["tags"] and "compose_plans" in cfg["tags"] and "D01" in cfg["tags"]
     assert cfg["metadata"]["session_id"] == "sess-123"
+    assert cfg["metadata"]["thread_id"] == "sess-123"
     assert cfg["metadata"]["sigungu_code"] == "50110"
     assert cfg["metadata"]["architecture"] == "neuro-symbolic-multi-agent"
     assert cfg["metadata"]["langsmith_project"]
@@ -467,11 +551,14 @@ def test_multi_agent_handoff_trace_and_counselor_analyst():
         {"stage": "recommend_candidates"},
         config=build_runnable_config(sid, "recommend_candidates", "50110", "D13"),
     )
-    assert [t["agent"] for t in res3["agent_trace"][-3:]] == [
+    assert [t["agent"] for t in res3["agent_trace"][-5:]] == [
         "supervisor",
         "ontology_enricher",
         "candidate_recommender",
+        "candidate_reviewer",
+        "recommendation_supervisor",
     ]
+    assert res3["recommendation_revisions"] == 0
 
     selected_ids = [c["id"] for c in res3["candidates"][:4]]
     res4 = graph.invoke(

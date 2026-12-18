@@ -32,6 +32,14 @@ class BudgetConfig(TypedDict, total=False):
     target_budget: int
 
 
+class RecommendationReview(TypedDict):
+    required_ids: list[str]
+    missing_evidence_ids: list[str]
+    unavailable_device_terms: list[str]
+    model_required_ids: list[str]
+    source: Literal["openrouter", "local_rules"]
+
+
 def _append_trace(
     existing: List[Dict[str, Any]] | None,
     incoming: List[Dict[str, Any]] | None,
@@ -71,6 +79,10 @@ class PlanableAgentState(TypedDict, total=False):
 
     # Artifacts
     candidates: List[Dict[str, Any]]
+    candidate_pool: List[Dict[str, Any]]
+    candidate_citations: Dict[str, Dict[str, Any]]
+    recommendation_review: RecommendationReview
+    recommendation_revisions: int
     selected_candidate_ids: List[str]
     plans: List[Dict[str, Any]]
     active_plan_index: int
@@ -101,7 +113,16 @@ class VisionTurnOutput(BaseModel):
 
 
 class CandidateSelectionOutput(BaseModel):
-    candidate_ids: list[str] = Field(max_length=9, description="제공된 후보 ID만 적합한 순서로 선택")
+    candidate_ids: list[str] = Field(min_length=1, max_length=9, description="제공된 후보 ID만 적합한 순서로 선택")
+
+
+class CandidateReviewMatch(BaseModel):
+    candidate_id: str
+    user_quote: str = Field(min_length=2, max_length=100)
+
+
+class CandidateReviewOutput(BaseModel):
+    missing: list[CandidateReviewMatch] = Field(default_factory=list, max_length=2)
 
 
 class ActivityTitleOutput(BaseModel):

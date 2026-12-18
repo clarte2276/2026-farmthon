@@ -277,6 +277,25 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
 
 
 @pytest.mark.asyncio
+async def test_recommendation_stream_reports_actual_revision_and_saves_reviewed_candidates(client: AsyncClient):
+    sid = (await client.post("/api/v1/sessions")).json()["session_id"]
+    flow = f"/api/v1/agent/{sid}"
+    message = "배드민턴을 해 보고 싶고 바리스타 자격증 공부와 카페 취업 실습에도 관심 있어요. 운동하러 가기 어려워요."
+    sent = await client.post(f"{flow}/vision/chat", json={"message": message})
+    assert sent.status_code == 200
+    result = await client.post(f"{flow}/candidates/recommend?stream=true")
+    assert result.status_code == 200
+    assert "빠진 활동이나 도움 확인하기" in result.text
+    assert "빠진 활동과 도움 보완하기" in result.text
+    assert result.text.index("빠진 활동과 도움 보완하기") < result.text.index("event: result")
+    saved = (await client.get(f"/api/v1/sessions/{sid}")).json()
+    assert {"act_move", "act_badminton"} <= {candidate["id"] for candidate in saved["candidates"]}
+    plain = await client.post(f"{flow}/candidates/recommend?stream=false")
+    assert plain.status_code == 200
+    assert plain.json()["candidates"] == saved["candidates"]
+
+
+@pytest.mark.asyncio
 async def test_ineligible_vouchers_excluded_and_multiturn_no_message_duplication(client: AsyncClient):
     s_res = await client.post("/api/v1/sessions")
     sid = s_res.json()["session_id"]

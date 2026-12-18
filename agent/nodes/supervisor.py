@@ -22,6 +22,9 @@ AGENT_ROLES: Dict[str, str] = {
     "vision_interviewer": "Vision Discovery Agent",
     "ontology_enricher": "Ontology & Policy RAG Knowledge Agent",
     "candidate_recommender": "Activity & Support Matching Agent",
+    "candidate_reviewer": "Recommendation Review Agent",
+    "candidate_policy_retriever": "Policy Evidence Search Agent",
+    "recommendation_supervisor": "Recommendation Supervisor",
     "plan_composer": "Plan Architecture Agent",
     "plan_modifier": "Interactive Simulation Agent",
     "budget_guard": "Symbolic Budget & Compliance Auditor",
@@ -58,7 +61,7 @@ def supervisor_node(state: PlanableAgentState) -> Dict[str, Any]:
     onto_ctx = state.get("ontology_context") or {}
     inferred_rules = list(onto_ctx.get("inferred_rules") or [])
 
-    return {
+    updates: Dict[str, Any] = {
         "active_agent": "supervisor",
         "next_agent": target,
         "agent_trace": [
@@ -74,4 +77,66 @@ def supervisor_node(state: PlanableAgentState) -> Dict[str, Any]:
                 },
             )
         ],
+    }
+    if stage == "recommend_candidates":
+        updates.update(
+            candidates=[], candidate_pool=[], candidate_citations={},
+            recommendation_review={
+                "required_ids": [], "missing_evidence_ids": [], "unavailable_device_terms": [],
+                "model_required_ids": [], "source": "local_rules",
+            },
+            recommendation_revisions=0,
+        )
+    return updates
+
+
+def recommendation_supervisor_node(state: PlanableAgentState) -> Dict[str, Any]:
+    """Dispatch a single revision using the independent review, then publish the grounded result."""
+    review = state["recommendation_review"]
+    required = review["required_ids"]
+    missing_evidence = review["missing_evidence_ids"]
+    unavailable_device_terms = review["unavailable_device_terms"]
+    revisions = state.get("recommendation_revisions", 0)
+    if not revisions and (required or missing_evidence):
+        target = "candidate_policy_retriever" if missing_evidence else "candidate_recommender"
+        decision = "근거 재조회 후 후보 재선택" if missing_evidence else "누락된 요청을 반영해 후보 재선택"
+        revisions += 1
+    else:
+        target = "END"
+        unresolved = required or missing_evidence or unavailable_device_terms
+        decision = "확인이 필요한 항목을 표시하고 검토 완료" if unresolved else "검토 완료"
+
+    candidates = list(state.get("candidates") or [])
+    context = dict(state.get("ontology_context") or {})
+    if target == "END":
+        notices = []
+        if required:
+            notices.append("말씀하신 활동이나 도움 중 일부는 맞는 후보를 찾지 못했어요.")
+        if unavailable_device_terms:
+            names = ", ".join(unavailable_device_terms)
+            notices.append(f"입력한 조건에서 {names} 후보를 찾지 못했어요. 이용할 수 있는 보조기기는 담당 기관에 확인해 주세요.")
+        if missing_evidence:
+            notices.append("일부 지원은 지역이나 기관에 따라 달라요. 담당 기관에 이용 조건을 확인해 주세요.")
+            for index, candidate in enumerate(candidates):
+                if candidate["id"] in missing_evidence:
+                    candidates[index] = {
+                        **candidate,
+                        "ontology_badges": [*candidate["ontology_badges"], "지원 조건 확인 필요"],
+                    }
+        context["candidate_review_notice"] = " ".join(notices)
+
+    return {
+        "active_agent": "recommendation_supervisor",
+        "next_agent": target,
+        "recommendation_revisions": revisions,
+        "ontology_context": context,
+        "candidates": candidates,
+        "agent_trace": [make_trace(
+            "recommendation_supervisor", decision, target,
+            details={
+                **review,
+                "revision": revisions,
+                "candidate_ids": [candidate["id"] for candidate in candidates],
+            },
+        )],
     }

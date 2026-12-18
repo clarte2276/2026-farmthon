@@ -109,17 +109,22 @@ def get_langsmith_project() -> str:
 def is_langsmith_enabled() -> bool:
     if _local_agent_only():
         return False
-    tracing = (os.getenv("LANGSMITH_TRACING") or os.getenv("LANGCHAIN_TRACING_V2") or "").lower()
+    tracing = (
+        os.getenv("LANGSMITH_TRACING") or os.getenv("LANGSMITH_TRACING_V2")
+        or os.getenv("LANGCHAIN_TRACING_V2") or ""
+    ).strip().lower()
     api_key = (os.getenv("LANGSMITH_API_KEY") or os.getenv("LANGCHAIN_API_KEY") or "").strip()
     return tracing == "true" and not _is_placeholder(api_key)
 
 
 def _configure_langsmith_env() -> None:
     """Disable SDK tracing when key is missing/placeholder to avoid 403 errors & shutdown hangs."""
-    if not is_langsmith_enabled():
-        os.environ["LANGSMITH_TRACING"] = "false"
-        os.environ["LANGCHAIN_TRACING_V2"] = "false"
-    else:
+    enabled = is_langsmith_enabled()
+    # The SDK reads legacy tracing flags first and expects lowercase values.
+    tracing = "true" if enabled else "false"
+    for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2"):
+        os.environ[name] = tracing
+    if enabled:
         project = get_langsmith_project()
         os.environ.setdefault("LANGSMITH_PROJECT", project)
         os.environ.setdefault("LANGCHAIN_PROJECT", project)
@@ -141,6 +146,7 @@ def build_runnable_config(
         "tags": ["planable", "multi-agent", intent_stage, disability_code or "unknown"],
         "metadata": {
             "session_id": session_id,
+            "thread_id": session_id,
             "sigungu_code": sigungu_code,
             "disability_code": disability_code,
             "architecture": "neuro-symbolic-multi-agent",

@@ -23,6 +23,12 @@ const TABS: { id: "all" | CandidateItem["source_type"]; label: string }[] = [
   { id: "welfare_service", label: "복지서비스" },
 ];
 
+const RECOMMENDATION_STEPS: ProgressStepItem[] = [
+  { step: 1, label: "이야기 내용 살펴보기", status: "pending" },
+  { step: 2, label: "이야기에 맞는 활동과 지원 찾아보기", status: "pending" },
+  { step: 3, label: "빠진 활동이나 도움 확인하기", status: "pending" },
+];
+
 export const Step03CandidatesPage: React.FC = () => {
   const {
     session,
@@ -40,13 +46,10 @@ export const Step03CandidatesPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | CandidateItem["source_type"]>("all");
   const [citationModal, setCitationModal] = useState<PolicyCitation | null>(null);
-  const [progressSteps, setProgressSteps] = useState<ProgressStepItem[]>([
-    { step: 1, label: "이야기 내용 살펴보기", status: "pending" },
-    { step: 2, label: "이야기에 맞는 활동과 지원 찾아보기", status: "pending" },
-    { step: 3, label: "후보 정리하기", status: "pending" },
-  ]);
+  const [progressSteps, setProgressSteps] = useState(RECOMMENDATION_STEPS);
 
   const candidates = session?.candidates || [];
+  const reviewNotice = session?.ontology_context.candidate_review_notice;
 
   const runRecommend = async () => {
     if (!session || inFlight.current) return;
@@ -54,18 +57,14 @@ export const Step03CandidatesPage: React.FC = () => {
     setLoading(true);
     setSource(undefined);
     setErrorMsg(null);
-    setProgressSteps([
-      { step: 1, label: "이야기 내용 살펴보기", status: "active" },
-      { step: 2, label: "이야기에 맞는 활동과 지원 찾아보기", status: "pending" },
-      { step: 3, label: "후보 정리하기", status: "pending" },
-    ]);
+    setProgressSteps(RECOMMENDATION_STEPS);
 
     try {
       let received: CandidateItem[] = [];
       await streamRecommendCandidates(session.session_id, (event, data) => {
         if (event === "progress" && data?.step) {
           setProgressSteps((prev) =>
-            prev.map((s) => (s.step === data.step ? { ...s, status: data.status } : s)),
+            prev.map((s) => (s.step === data.step ? { ...s, label: data.label || s.label, status: data.status } : s)),
           );
         } else if (event === "result" && Array.isArray(data?.candidates)) {
           received = data.candidates;
@@ -170,6 +169,9 @@ export const Step03CandidatesPage: React.FC = () => {
             <Ontori pose="idea" className="h-12 w-10 shrink-0" />
             <AgentReplySource source={source} />
           </div>
+          {typeof reviewNotice === "string" && reviewNotice && (
+            <p className="mb-3 rounded-xl border border-acc/25 bg-peach/60 p-3 text-xs">{reviewNotice}</p>
+          )}
           {/* Filter tabs & refresh */}
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
