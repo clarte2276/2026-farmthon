@@ -54,4 +54,4 @@ gcloud compute ssh USER@VM --project=PROJECT --zone=ZONE --tunnel-through-iap --
   sudo journalctl -u planable-public-https.service -n 30 --no-pager
   ```
 
-- `sudo systemctl enable --now planable-cert-renew.timer`로 자동 갱신을 활성화합니다. IP 인증서는 수명이 짧아 하루 두 번 확인하며 갱신 시 검증 후 Nginx를 다시 읽습니다. 실제 발급 후 `sudo /opt/planable-certbot/bin/certbot renew --dry-run`으로 갱신 경로를 확인하고 실패를 모니터링하세요. **VM 외부 네트워크**에서 인증서 경고 없는 HTTPS 화면, HTTP→HTTPS 전환, API·SSE를 확인한 뒤 URL을 공유합니다.
+- `sudo systemctl enable --now planable-cert-renew.timer`로 자동 갱신을 활성화합니다. IP 인증서는 수명이 짧아 하루 두 번 확인하며 갱신 시 검증 후 Nginx를 다시 읽습니다. 실제 발급 후 `sudo /opt/planable-certbot/bin/certbot renew --dry-run --no-random-sleep-on-renew`로 갱신 경로를 확인하고 실패를 모니터링하세요. **VM 외부 네트워크**에서 인증서 경고 없는 HTTPS 화면, HTTP→HTTPS 전환, API·SSE를 확인한 뒤 URL을 공유합니다.
