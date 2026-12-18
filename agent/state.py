@@ -32,6 +32,14 @@ class BudgetConfig(TypedDict, total=False):
     target_budget: int
 
 
+def _append_trace(
+    existing: List[Dict[str, Any]] | None,
+    incoming: List[Dict[str, Any]] | None,
+) -> List[Dict[str, Any]]:
+    combined = [*(existing or []), *(incoming or [])]
+    return combined[-30:]
+
+
 class PlanableAgentState(TypedDict, total=False):
     # Control parameters
     session_id: str
@@ -42,8 +50,13 @@ class PlanableAgentState(TypedDict, total=False):
         "compose_plans",
         "modify_plan",
         "finalize_plan",
+        "counselor_report",
     ]
+    active_agent: str
+    next_agent: str
+    agent_trace: Annotated[List[Dict[str, Any]], _append_trace]
     messages: Annotated[List[Any], add_messages]
+    chat_history: List[Dict[str, Any]]
 
     # Domain state
     profile: UserProfile
@@ -67,6 +80,7 @@ class PlanableAgentState(TypedDict, total=False):
     budget_overflow_amount: int
     budget_retry_count: int
     policy_checklist: List[Dict[str, Any]]
+    counselor_report: Dict[str, Any]
 
     # Output
     assistant_reply: str
@@ -96,3 +110,9 @@ class ActivityTitleOutput(BaseModel):
 
 class PlanNotesOutput(BaseModel):
     notes: list[str] = Field(max_length=3, description="각 조합에 대한 짧은 정성적 도움말")
+
+
+class CounselorAnalysisOutput(BaseModel):
+    summary: str = Field(max_length=400, description="상담원이 한눈에 파악할 수 있는 이용자 욕구 및 계획 요약 (2~3문장)")
+    desired_goals: list[str] = Field(default_factory=list, max_length=5, description="대화에서 이용자가 직접 언급한 희망 목표")
+    counseling_points: list[str] = Field(default_factory=list, max_length=5, description="상담 시 확인하거나 안내해야 할 핵심 사항")

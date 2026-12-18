@@ -172,7 +172,7 @@ export const Step02VisionChatPage: React.FC = () => {
         stepCode="02"
         stepLabel="비전 이야기"
         title="어떤 모습을 꿈꾸고 계세요?"
-        subtitle="대화 내용이 외부 AI로 전송될 수 있으므로 예시 이야기만 들려주세요."
+        subtitle="앞으로 해 보고 싶은 일이나 관심사를 편하게 들려주세요."
         onBack={sending ? undefined : () => setStep("1b")}
       />
 

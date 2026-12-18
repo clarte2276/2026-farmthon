@@ -1,4 +1,4 @@
-"""Main Planable LangGraph StateGraph assembly with MemorySaver & LangSmith observability."""
+"""Planable Neuro-Symbolic Multi-Agent LangGraph StateGraph with explicit supervisor handoffs."""
 
 from __future__ import annotations
 
@@ -10,17 +10,20 @@ from langgraph.graph import END, START, StateGraph
 from agent.nodes import (
     budget_guard_node,
     candidate_recommender_node,
+    counselor_analyst_node,
     ontology_enricher_node,
     plan_composer_node,
     plan_modifier_node,
     policy_grounder_node,
     profile_validator_node,
+    supervisor_node,
     vision_interviewer_node,
 )
+from agent.nodes.supervisor import STAGE_TO_AGENT
 from agent.state import PlanableAgentState
 
 
-def route_by_stage(
+def route_from_supervisor(
     state: PlanableAgentState,
 ) -> Literal[
     "profile_validator",
@@ -29,17 +32,19 @@ def route_by_stage(
     "plan_composer",
     "plan_modifier",
     "policy_grounder",
+    "counselor_analyst",
 ]:
-    stage = state.get("stage", "validate_profile")
-    mapping = {
-        "validate_profile": "profile_validator",
-        "vision_chat": "vision_interviewer",
-        "recommend_candidates": "ontology_enricher",
-        "compose_plans": "plan_composer",
-        "modify_plan": "plan_modifier",
-        "finalize_plan": "policy_grounder",
+    target = state.get("next_agent") or STAGE_TO_AGENT.get(state.get("stage", "validate_profile"), "profile_validator")
+    valid = {
+        "profile_validator",
+        "vision_interviewer",
+        "ontology_enricher",
+        "plan_composer",
+        "plan_modifier",
+        "policy_grounder",
+        "counselor_analyst",
     }
-    return mapping.get(stage, "profile_validator")
+    return target if target in valid else "profile_validator"
 
 
 def route_budget_check(state: PlanableAgentState) -> Literal["recompose", "done"]:
@@ -52,9 +57,10 @@ def route_budget_check(state: PlanableAgentState) -> Literal["recompose", "done"
 
 
 def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = None):
-    """Compile the unified 6-stage Planable StateGraph."""
+    """Compile the Neuro-Symbolic Multi-Agent Planable StateGraph."""
     builder = StateGraph(PlanableAgentState)
 
+    builder.add_node("supervisor", supervisor_node)
     builder.add_node("profile_validator", profile_validator_node)
     builder.add_node("vision_interviewer", vision_interviewer_node)
     builder.add_node("ontology_enricher", ontology_enricher_node)
@@ -63,10 +69,12 @@ def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = 
     builder.add_node("plan_modifier", plan_modifier_node)
     builder.add_node("budget_guard", budget_guard_node)
     builder.add_node("policy_grounder", policy_grounder_node)
+    builder.add_node("counselor_analyst", counselor_analyst_node)
 
+    builder.add_edge(START, "supervisor")
     builder.add_conditional_edges(
-        START,
-        route_by_stage,
+        "supervisor",
+        route_from_supervisor,
         {
             "profile_validator": "profile_validator",
             "vision_interviewer": "vision_interviewer",
@@ -74,6 +82,7 @@ def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = 
             "plan_composer": "plan_composer",
             "plan_modifier": "plan_modifier",
             "policy_grounder": "policy_grounder",
+            "counselor_analyst": "counselor_analyst",
         },
     )
 
@@ -94,6 +103,7 @@ def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = 
     )
 
     builder.add_edge("policy_grounder", END)
+    builder.add_edge("counselor_analyst", END)
 
     return builder.compile(checkpointer=MemorySaver() if checkpointer is None else checkpointer)
 

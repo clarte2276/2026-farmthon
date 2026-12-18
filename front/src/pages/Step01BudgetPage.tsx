@@ -28,6 +28,48 @@ const DEFAULT_VOUCHERS: VoucherDraft[] = [
   { id: "rehab", selected: false, option: "다형", mode: "ref", manual_amount: "" },
 ];
 
+const VOUCHER_LABELS: Record<VoucherDraft["id"], { title: string; sub: string }> = {
+  activity: { title: "장애인 활동지원서비스", sub: "1~15구간 또는 통지서 금액 직접 입력" },
+  day: { title: "발달장애인 주간활동서비스", sub: "기본형(132시간) / 확장형(176시간)" },
+  after: { title: "청소년 발달장애인 방과후활동", sub: "월 66시간 기준" },
+  rehab: { title: "발달재활서비스", sub: "다/가/나/라/마 소득유형별 지원금" },
+};
+
+const VoucherModeToggle: React.FC<{
+  mode: "ref" | "manual";
+  onChange: (mode: "ref" | "manual") => void;
+}> = ({ mode, onChange }) => (
+  <div className="grid grid-cols-2 gap-1.5">
+    {([["ref", "참고 계산값 사용"], ["manual", "금액 직접 입력"]] as const).map(([value, label]) => (
+      <button
+        key={value}
+        type="button"
+        onClick={() => onChange(value)}
+        className={`py-1.5 rounded-lg border text-[11px] font-bold ${
+          mode === value ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
+        }`}
+      >
+        {label}
+      </button>
+    ))}
+  </div>
+);
+
+const ManualAmountInput: React.FC<{
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+}> = ({ value, placeholder, onChange }) => (
+  <input
+    type="number"
+    inputMode="numeric"
+    value={value}
+    onChange={(e) => onChange(e.target.value)}
+    placeholder={placeholder}
+    className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+  />
+);
+
 export const Step01BudgetPage: React.FC = () => {
   const { session, setSession, setStep, setTtsText, showToast } = usePlanStore();
   const vMeta = useQuery({ queryKey: ["meta-vouchers"], queryFn: fetchVouchersMeta });
@@ -155,13 +197,6 @@ export const Step01BudgetPage: React.FC = () => {
     }
   };
 
-  const voucherLabels: Record<VoucherDraft["id"], { title: string; sub: string }> = {
-    activity: { title: "장애인 활동지원서비스", sub: "1~15구간 또는 통지서 금액 직접 입력" },
-    day: { title: "발달장애인 주간활동서비스", sub: "기본형(132시간) / 확장형(176시간)" },
-    after: { title: "청소년 발달장애인 방과후활동", sub: "월 66시간 기준" },
-    rehab: { title: "발달재활서비스", sub: "다/가/나/라/마 소득유형별 지원금" },
-  };
-
   return (
     <MobileShell
       stepNum={1}
@@ -199,7 +234,7 @@ export const Step01BudgetPage: React.FC = () => {
         {vouchers.map((v) => {
           const elig = eligibility[v.id];
           const isElig = elig ? elig.eligible : true;
-          const info = voucherLabels[v.id];
+          const info = VOUCHER_LABELS[v.id];
 
           return (
             <div
@@ -264,13 +299,10 @@ export const Step01BudgetPage: React.FC = () => {
                         <option value="manual">통지서 금액 직접 입력</option>
                       </select>
                       {v.mode === "manual" && (
-                        <input
-                          type="number"
-                          inputMode="numeric"
+                        <ManualAmountInput
                           value={v.manual_amount}
-                          onChange={(e) => updateVoucher("activity", { manual_amount: e.target.value })}
                           placeholder="월 바우처 금액(원) 입력"
-                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                          onChange={(manual_amount) => updateVoucher("activity", { manual_amount })}
                         />
                       )}
                     </>
@@ -295,34 +327,12 @@ export const Step01BudgetPage: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateVoucher("day", { mode: "ref" })}
-                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
-                            v.mode === "ref" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
-                          }`}
-                        >
-                          참고 계산값 사용
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateVoucher("day", { mode: "manual" })}
-                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
-                            v.mode === "manual" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
-                          }`}
-                        >
-                          금액 직접 입력
-                        </button>
-                      </div>
+                      <VoucherModeToggle mode={v.mode} onChange={(mode) => updateVoucher("day", { mode })} />
                       {v.mode === "manual" && (
-                        <input
-                          type="number"
-                          inputMode="numeric"
+                        <ManualAmountInput
                           value={v.manual_amount}
-                          onChange={(e) => updateVoucher("day", { manual_amount: e.target.value })}
                           placeholder="통지서 월 금액(원) 입력"
-                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                          onChange={(manual_amount) => updateVoucher("day", { manual_amount })}
                         />
                       )}
                     </>
@@ -333,34 +343,12 @@ export const Step01BudgetPage: React.FC = () => {
                       <div className="text-xs font-bold text-pri bg-white px-3 py-2 rounded-xl border border-line">
                         월 66시간 참고 금액: {formatWon(vMeta.data?.after_school_option.ref_monthly_krw || 1139820)}
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateVoucher("after", { mode: "ref" })}
-                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
-                            v.mode === "ref" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
-                          }`}
-                        >
-                          참고 계산값 사용
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateVoucher("after", { mode: "manual" })}
-                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
-                            v.mode === "manual" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
-                          }`}
-                        >
-                          금액 직접 입력
-                        </button>
-                      </div>
+                      <VoucherModeToggle mode={v.mode} onChange={(mode) => updateVoucher("after", { mode })} />
                       {v.mode === "manual" && (
-                        <input
-                          type="number"
-                          inputMode="numeric"
+                        <ManualAmountInput
                           value={v.manual_amount}
-                          onChange={(e) => updateVoucher("after", { manual_amount: e.target.value })}
                           placeholder="통지서 월 금액(원) 입력"
-                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                          onChange={(manual_amount) => updateVoucher("after", { manual_amount })}
                         />
                       )}
                     </>
@@ -388,13 +376,10 @@ export const Step01BudgetPage: React.FC = () => {
                         <option value="manual">통지서 금액 직접 입력</option>
                       </select>
                       {v.mode === "manual" && (
-                        <input
-                          type="number"
-                          inputMode="numeric"
+                        <ManualAmountInput
                           value={v.manual_amount}
-                          onChange={(e) => updateVoucher("rehab", { manual_amount: e.target.value })}
                           placeholder="월 바우처 금액(원) 입력"
-                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                          onChange={(manual_amount) => updateVoucher("rehab", { manual_amount })}
                         />
                       )}
                     </>

@@ -69,11 +69,11 @@ class PlanableOntologyStore:
         self.devices: List[Dict[str, Any]] = []
         self.devices_by_id: Dict[str, Dict[str, Any]] = {}
         self.services: List[Dict[str, Any]] = []
-        self.services_by_id: Dict[str, Dict[str, Any]] = {}
         self.rules: Dict[str, Dict[str, Any]] = {}
         self.poi_clusters: Dict[str, Dict[str, Any]] = {}
         self.personas: Dict[str, Dict[str, Any]] = {}
         self.policy_chunks: List[Dict[str, Any]] = []
+        self.policy_chunks_by_id: Dict[str, Dict[str, Any]] = {}
         self.schema_text: str = ""
 
         self._load_ttl(self.ttl_path)
@@ -213,8 +213,6 @@ class PlanableOntologyStore:
                     "disability_codes": dcodes,
                 }
                 self.services.append(svc)
-                if service_id:
-                    self.services_by_id[service_id] = svc
             elif cls_name == "BenefitRule":
                 rid = get_str("ruleId")
                 dcodes = [d.replace("Disability_", "") for d in get_refs("ruleAppliesToDisability")]
@@ -253,7 +251,11 @@ class PlanableOntologyStore:
             for line in f:
                 line = line.strip()
                 if line:
-                    self.policy_chunks.append(json.loads(line))
+                    chunk = json.loads(line)
+                    self.policy_chunks.append(chunk)
+                    cid = chunk.get("chunk_id")
+                    if cid:
+                        self.policy_chunks_by_id[cid] = chunk
 
     def schema_summary(self) -> str:
         """Concise TBox domain summary extracted from final_ontology_schema.ttl for LLM prompts."""

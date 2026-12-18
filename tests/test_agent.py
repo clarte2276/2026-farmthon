@@ -263,9 +263,11 @@ def test_budget_guard_self_correction_loop():
 
 def test_mermaid_graph_export():
     mermaid = get_graph_mermaid()
+    assert "supervisor" in mermaid
     assert "profile_validator" in mermaid
     assert "budget_guard" in mermaid
     assert "policy_grounder" in mermaid
+    assert "counselor_analyst" in mermaid
 
 
 def test_disability_normalization_and_d99_devices():
@@ -411,8 +413,99 @@ def test_runnable_config_langsmith_metadata():
     cfg = build_runnable_config("sess-123", "compose_plans", "50110", "D01")
     assert cfg["configurable"]["thread_id"] == "sess-123"
     assert cfg["run_name"] == "planable_compose_plans"
-    assert "planable" in cfg["tags"] and "compose_plans" in cfg["tags"] and "D01" in cfg["tags"]
+    assert "planable" in cfg["tags"] and "multi-agent" in cfg["tags"] and "compose_plans" in cfg["tags"] and "D01" in cfg["tags"]
     assert cfg["metadata"]["session_id"] == "sess-123"
     assert cfg["metadata"]["sigungu_code"] == "50110"
+    assert cfg["metadata"]["architecture"] == "neuro-symbolic-multi-agent"
     assert cfg["metadata"]["langsmith_project"]
     assert cfg["metadata"]["langsmith_enabled"] == is_langsmith_enabled()
+
+
+def test_multi_agent_handoff_trace_and_counselor_analyst():
+    """Verify supervisor handoffs, ontology application trace, and counselor brief synthesis."""
+    graph = build_planable_graph()
+    sid = "test-multi-agent-counselor"
+
+    res1 = graph.invoke(
+        {
+            "session_id": sid,
+            "stage": "validate_profile",
+            "profile": {
+                "writer_role": "본인",
+                "birth_date": "1998-05-10",
+                "age": 28,
+                "sigungu_code": "50110",
+                "sido": "제주특별자치도",
+                "sigungu": "제주시",
+                "welfare_center": "제주장애인종합복지관",
+                "primary_disability": "D13",
+                "severity": "중증",
+                "income_bracket": "basic_livelihood",
+            },
+            "budget": {
+                "vouchers": [{"id": "activity", "selected": True, "option": "10", "resolved_monthly_krw": 3112000}],
+                "monthly_voucher_total": 3112000,
+                "conversion_ratio": 20,
+                "months": 6,
+                "monthly_limit": 622400,
+                "total_limit": 3734400,
+                "target_budget": 1500000,
+            },
+        },
+        config=build_runnable_config(sid, "validate_profile", "50110", "D13"),
+    )
+    assert [t["agent"] for t in res1["agent_trace"][-2:]] == ["supervisor", "profile_validator"]
+    assert res1["agent_trace"][-2]["handoff_to"] == "profile_validator"
+
+    res2 = graph.invoke(
+        {"stage": "vision_chat", "user_message": "바리스타 자격증을 따고 친구 모임에도 나가고 싶어요."},
+        config=build_runnable_config(sid, "vision_chat", "50110", "D13"),
+    )
+    assert [t["agent"] for t in res2["agent_trace"][-2:]] == ["supervisor", "vision_interviewer"]
+
+    res3 = graph.invoke(
+        {"stage": "recommend_candidates"},
+        config=build_runnable_config(sid, "recommend_candidates", "50110", "D13"),
+    )
+    assert [t["agent"] for t in res3["agent_trace"][-3:]] == [
+        "supervisor",
+        "ontology_enricher",
+        "candidate_recommender",
+    ]
+
+    selected_ids = [c["id"] for c in res3["candidates"][:4]]
+    res4 = graph.invoke(
+        {"stage": "compose_plans", "selected_candidate_ids": selected_ids, "budget_retry_count": 0},
+        config=build_runnable_config(sid, "compose_plans", "50110", "D13"),
+    )
+    assert [t["agent"] for t in res4["agent_trace"][-3:]] == ["supervisor", "plan_composer", "budget_guard"]
+
+    res6 = graph.invoke(
+        {"stage": "finalize_plan", "active_plan_index": 0},
+        config=build_runnable_config(sid, "finalize_plan", "50110", "D13"),
+    )
+    assert [t["agent"] for t in res6["agent_trace"][-2:]] == ["supervisor", "policy_grounder"]
+
+    res7 = graph.invoke(
+        {
+            "stage": "counselor_report",
+            "active_plan_index": 0,
+            "chat_history": [
+                {"step": "vision", "role": "user", "content": "바리스타 자격증을 따고 친구 모임에도 나가고 싶어요."},
+                {"step": "simulation", "role": "user", "content": "첫 번째 항목 1회 늘려줘"},
+            ],
+        },
+        config=build_runnable_config(sid, "counselor_report", "50110", "D13"),
+    )
+    assert [t["agent"] for t in res7["agent_trace"][-2:]] == ["supervisor", "counselor_analyst"]
+    report = res7["counselor_report"]
+    assert report["applicant"]["birth_date"] == "1998-05-10"
+    assert report["applicant"]["is_pilot_2026"] is True
+    assert "바리스타" in report["chat_analysis"]["core_interests"]
+    assert len(report["chat_analysis"]["transcript"]) == 2
+    assert len(report["user_plan"]["items"]) >= 1
+    assert len(report["user_plan"]["policy_checklist"]) >= 1
+    assert report["verified_sources"]["region_basis"]["is_pilot_2026"] is True
+    assert any(d["is_nhis_coverage_gap"] for d in report["verified_sources"]["disability_basis"])
+    assert len(report["verified_sources"]["policy_documents"]) >= 1
+    assert all(doc["document_title"] and doc["program_name"] for doc in report["verified_sources"]["policy_documents"])

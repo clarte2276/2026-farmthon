@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
 from agent.nodes.candidate_recommender import ACTIVITY_CATALOG
+from agent.nodes.supervisor import make_trace
 from agent.plan_rules import apply_counts, item_price, limit_counts, plan_item, plan_months, total_cost
 from agent.presentation import plain_text
 from agent.prompts import PLAN_MODIFIER_SYSTEM_PROMPT
@@ -181,4 +182,16 @@ def plan_modifier_node(state: PlanableAgentState) -> dict[str, Any]:
     if final != requested:
         explanation += " 계획 기간에 맞는 횟수로 정리했어요. 이동 도움은 함께 하는 활동 수까지만 넣어요."
     plan["last_changed_indices"] = [i for i, count in enumerate(final) if count != base[i] or (added and i == selected)]
-    return {"plans": plans, "current_counts": final, "assistant_reply": explanation, "response_source": source}
+    return {
+        "active_agent": "plan_modifier",
+        "next_agent": "budget_guard",
+        "plans": plans, "current_counts": final, "assistant_reply": explanation, "response_source": source,
+        "agent_trace": [
+            make_trace(
+                agent="plan_modifier",
+                decision=f"수정 요청 반영 (변경 항목 {len(plan['last_changed_indices'])}건, 신규 추가={added}) -> 예산 검증 전달",
+                handoff_to="budget_guard",
+                details={"changed_indices": plan["last_changed_indices"], "added": added, "response_source": source},
+            )
+        ],
+    }

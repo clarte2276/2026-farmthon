@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
@@ -14,7 +13,7 @@ from sqlalchemy.orm import selectinload
 from agent.ontology_store import get_ontology_store, normalize_disability_code
 from agent.presentation import checklist_for_display, citation_for_display, plain_text
 from back.database import get_db
-from back.models.session import ChatMessage, PlanSession
+from back.models.session import ChatMessage, PlanSession, loads_json
 from back.schemas.profile import BudgetUpdateRequest, ProfileUpdateRequest, SessionStateResponse
 from back.services.agent_runner import run_agent_stage, session_to_profile_dict
 from back.services.plan_view import item_view, plan_view, usable_candidates
@@ -35,17 +34,10 @@ INITIAL_VISION_GREETING = (
 )
 
 
-def _loads(raw: str, default: Any) -> Any:
-    try:
-        return json.loads(raw) if raw else default
-    except Exception:
-        return default
-
-
 def serialize_session(sess: PlanSession) -> SessionStateResponse:
     profile = session_to_profile_dict(sess)
-    all_codes = [c for c in [sess.primary_disability, *_loads(sess.secondary_disabilities_json, [])] if c]
-    budget = _loads(sess.budget_json, {})
+    all_codes = [c for c in [sess.primary_disability, *loads_json(sess.secondary_disabilities_json, [])] if c]
+    budget = loads_json(sess.budget_json, {})
     if "eligibility" not in budget:
         budget["eligibility"] = get_eligible_vouchers(sess.age, all_codes)
 
@@ -55,7 +47,7 @@ def serialize_session(sess: PlanSession) -> SessionStateResponse:
             "step": m.step,
             "role": m.role,
             "content": plain_text(m.content) if m.role == "assistant" else m.content,
-            "metadata": _loads(m.metadata_json, {}),
+            "metadata": loads_json(m.metadata_json, {}),
             "created_at": m.created_at.isoformat() if m.created_at else None,
         }
         for m in (sess.messages or [])
@@ -66,17 +58,17 @@ def serialize_session(sess: PlanSession) -> SessionStateResponse:
         current_step=sess.current_step,
         profile=profile,
         budget=budget,
-        ontology_context=_loads(sess.ontology_context_json, {}),
+        ontology_context=loads_json(sess.ontology_context_json, {}),
         warnings=[{**w, "title": plain_text(w.get("title")), "message": plain_text(w.get("message"))}
-                  for w in _loads(sess.warnings_json, [])],
-        vision_summary=_loads(sess.vision_summary_json, {}),
+                  for w in loads_json(sess.warnings_json, [])],
+        vision_summary=loads_json(sess.vision_summary_json, {}),
         chat_messages=msgs,
-        candidates=[item_view(c) for c in usable_candidates(_loads(sess.candidates_json, []))],
-        selected_candidate_ids=_loads(sess.selected_candidate_ids_json, []),
-        plans=[plan_view(p, budget) for p in _loads(sess.plans_json, [])],
+        candidates=[item_view(c) for c in usable_candidates(loads_json(sess.candidates_json, []))],
+        selected_candidate_ids=loads_json(sess.selected_candidate_ids_json, []),
+        plans=[plan_view(p, budget) for p in loads_json(sess.plans_json, [])],
         active_plan_index=sess.active_plan_index,
-        policy_checklist=checklist_for_display(_loads(sess.policy_checklist_json, [])),
-        policy_citations=[citation_for_display(c) for c in _loads(sess.policy_citations_json, [])],
+        policy_checklist=checklist_for_display(loads_json(sess.policy_checklist_json, [])),
+        policy_citations=[citation_for_display(c) for c in loads_json(sess.policy_citations_json, [])],
         share_code=sess.share_code,
     )
 
@@ -200,7 +192,7 @@ async def update_profile(
         sess.policy_citations_json = "[]"
         sess.ontology_context_json = "{}"
 
-    budget = _loads(sess.budget_json, {})
+    budget = loads_json(sess.budget_json, {})
     budget_warnings = []
     if "total_limit" in budget:
         recalc = calculate_budget_from_request(
@@ -232,7 +224,7 @@ async def update_budget(
     db: AsyncSession = Depends(get_db),
 ):
     sess = await get_session_or_404(db, session_id)
-    all_codes = [c for c in [sess.primary_disability, *_loads(sess.secondary_disabilities_json, [])] if c]
+    all_codes = [c for c in [sess.primary_disability, *loads_json(sess.secondary_disabilities_json, [])] if c]
     ids = [v.id for v in payload.vouchers]
     if len(ids) != len(set(ids)):
         raise HTTPException(422, detail={"error_code": "DUPLICATE_VOUCHER", "message": "같은 바우처는 한 번만 선택해 주세요."})
@@ -247,7 +239,7 @@ async def update_budget(
     )
 
     budget_warnings = calc.pop("warnings")
-    if calc != _loads(sess.budget_json, {}):
+    if calc != loads_json(sess.budget_json, {}):
         clear_plans(sess, 2)
     sess.budget_json = json.dumps(calc, ensure_ascii=False)
     sess.current_step = max(sess.current_step, 2)

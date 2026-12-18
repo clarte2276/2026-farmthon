@@ -5,6 +5,7 @@ import { finalizePlan, modifyPlan, type AgentResponseSource } from "../api/plana
 import { AgentReplySource } from "../components/common/AgentReplySource";
 import { ConfirmModal } from "../components/common/ConfirmModal";
 import { OntologyBadge } from "../components/common/OntologyBadge";
+import { PlanTabs } from "../components/common/PlanTabs";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { hasPendingCosts, itemCostLabel, limitPlanCounts, PENDING_COST_NOTE, unitCostLabel } from "../planPresentation";
@@ -46,7 +47,7 @@ export const Step05SimulatePage: React.FC = () => {
   const items = plan?.items ?? [];
   const counts = limitPlanCounts(items, simCounts.length === items.length ? simCounts : items.map((item) => item.count));
 
-  const totalCost = (plan?.items || []).reduce(
+  const totalCost = items.reduce(
     (sum, it, i) => sum + (it.unit_price ?? 0) * (counts[i] ?? it.count),
     0,
   );
@@ -56,7 +57,7 @@ export const Step05SimulatePage: React.FC = () => {
 
   useEffect(() => {
     setTtsText(
-      `5단계 시뮬레이션. 횟수를 직접 조정하거나 AI에게 변경을 요청해 보세요. 현재 남은 예산은 ${
+      `5단계 시뮬레이션. 횟수를 직접 조정하거나 원하는 변경 사항을 적어 보세요. 현재 남은 예산은 ${
         overflow ? `${formatWon(Math.abs(remaining))} 초과` : formatWon(remaining)
       }이에요.`,
     );
@@ -80,7 +81,7 @@ export const Step05SimulatePage: React.FC = () => {
       setAiRequest("");
       window.setTimeout(() => setHighlighted([]), 3000);
     } catch (err: any) {
-      showToast(err?.message || "AI 수정 요청 중 오류가 생겼어요.");
+      showToast(err?.message || "계획 변경 요청을 처리하지 못했어요.");
     } finally {
       setAiLoading(false);
     }
@@ -144,41 +145,19 @@ export const Step05SimulatePage: React.FC = () => {
 
       {/* 3 Combination Switcher Tabs */}
       {plans.length > 1 && (
-        <div className="grid grid-cols-3 gap-1.5 mb-3">
-          {plans.map((p, idx) => (
-            <button
-              key={idx}
-              type="button"
-              aria-pressed={activePlanIndex === idx}
-              disabled={busy}
-              onClick={() => {
-                if (idx !== activePlanIndex) {
-                  setActivePlanIndex(idx);
-                  setAiReply(null);
-                  setHighlighted([]);
-                }
-              }}
-              className={`touch-btn px-2 py-2 rounded-xl border text-center transition ${
-                activePlanIndex === idx
-                  ? "bg-pri text-white border-pri shadow-sm"
-                  : "bg-white text-ink border-line hover:bg-canvas"
-              }`}
-            >
-              <div className="text-[11px] font-extrabold">조합 {idx + 1}</div>
-              <div
-                className={`text-[10px] truncate mt-0.5 ${
-                  activePlanIndex === idx ? "text-white/90" : "text-muted"
-                }`}
-              >
-                {p.strategy === "balanced"
-                  ? "균형 있게"
-                  : p.strategy === "focused"
-                    ? "핵심 중심"
-                    : "가볍게 60%"}
-              </div>
-            </button>
-          ))}
-        </div>
+        <PlanTabs
+          plans={plans}
+          activeIndex={activePlanIndex}
+          disabled={busy}
+          className="mb-3"
+          onSelect={(idx) => {
+            if (idx !== activePlanIndex) {
+              setActivePlanIndex(idx);
+              setAiReply(null);
+              setHighlighted([]);
+            }
+          }}
+        />
       )}
 
       {/* Sticky Budget Status Bar */}
@@ -213,7 +192,7 @@ export const Step05SimulatePage: React.FC = () => {
 
       {/* Item Steppers */}
       <section className="space-y-3 mb-5">
-        {plan.items.map((it, idx) => {
+        {items.map((it, idx) => {
           const cnt = counts[idx] ?? it.count;
           const isHl = highlighted.includes(idx);
           const increased = counts.map((n, i) => i === idx ? n + 1 : n);
@@ -277,12 +256,12 @@ export const Step05SimulatePage: React.FC = () => {
       </section>
       {hasPendingCosts(items, counts) && <p className="mb-4 text-xs text-muted">{PENDING_COST_NOTE}</p>}
 
-      {/* Natural Language AI Modification Box */}
+      {/* Natural Language Modification Box */}
       <section className="rounded-2xl bg-canvas border border-line p-4">
         <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs font-extrabold text-pri">
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 shrink-0" />
-            <span>AI에게 변경을 요청해 보세요</span>
+            <span>원하는 변경을 말로 요청해 보세요</span>
           </div>
           <AgentReplySource source={aiReply?.source} />
         </div>
@@ -305,7 +284,7 @@ export const Step05SimulatePage: React.FC = () => {
         </form>
         {aiReply && (
           <div className="mt-2.5 text-xs text-trust bg-mint border border-trust/25 rounded-xl px-3 py-2 font-semibold">
-            <p>🤖 {aiReply.text}</p>
+            <p>{aiReply.text}</p>
           </div>
         )}
       </section>

@@ -7,6 +7,7 @@ import { DonutBudgetChart } from "../components/common/DonutBudgetChart";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
 import { Ontori } from "../components/common/Ontori";
 import { OntologyBadge } from "../components/common/OntologyBadge";
+import { PlanTabs } from "../components/common/PlanTabs";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { hasPendingCosts, itemCostLabel, PENDING_COST_NOTE } from "../planPresentation";
@@ -158,33 +159,7 @@ export const Step04PlansPage: React.FC = () => {
             <AgentReplySource source={source} />
           </div>
           {/* 3 Combination Tabs */}
-          <div className="grid grid-cols-3 gap-1.5">
-            {plans.map((p, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setActivePlanIndex(idx)}
-                className={`touch-btn px-2 py-2.5 rounded-xl border text-center transition ${
-                  activePlanIndex === idx
-                    ? "bg-pri text-white border-pri shadow-sm"
-                    : "bg-white text-ink border-line hover:bg-canvas"
-                }`}
-              >
-                <div className="text-[11px] font-extrabold">조합 {idx + 1}</div>
-                <div
-                  className={`text-[10px] truncate mt-0.5 ${
-                    activePlanIndex === idx ? "text-white/90" : "text-muted"
-                  }`}
-                >
-                  {p.strategy === "balanced"
-                    ? "균형 있게"
-                    : p.strategy === "focused"
-                      ? "핵심 중심"
-                      : "가볍게 60%"}
-                </div>
-              </button>
-            ))}
-          </div>
+          <PlanTabs plans={plans} activeIndex={activePlanIndex} onSelect={setActivePlanIndex} />
 
           {/* Plan summary header */}
           <div className="rounded-2xl bg-peach/70 border border-acc/30 p-4">

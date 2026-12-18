@@ -1,4 +1,4 @@
-export const API_BASE = import.meta.env.VITE_API_PREFIX || "/api/v1";
+const API_BASE = import.meta.env.VITE_API_PREFIX || "/api/v1";
 
 export class ApiError extends Error {
   status: number;
@@ -62,7 +62,7 @@ export async function streamSSE(
   });
 
   if (!res.ok || !res.body) {
-    let message = "AI 서버 연결이 원활하지 않아요. 잠시 후 다시 시도해 주세요.";
+    let message = "서버 연결이 원활하지 않아요. 잠시 후 다시 시도해 주세요.";
     try {
       const err = await res.json();
       message = err.message || message;

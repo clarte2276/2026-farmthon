@@ -202,6 +202,27 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     assert "지적장애" in exp.json()["text"]
     assert "바우처:" in exp.json()["text"]
 
+    # 11. Counselor report endpoint: requires session cookie & returns all 4 required sections
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        assert (await other.get(f"/api/v1/plans/{sid}/counselor-report")).status_code == 404
+    counselor_res = await client.get(f"/api/v1/plans/{sid}/counselor-report")
+    assert counselor_res.status_code == 200
+    report = counselor_res.json()
+    assert report["share_code"] == share_code
+    assert report["applicant"]["birth_date"] == "1998-05-10"
+    assert report["applicant"]["welfare_center"] == "제주장애인종합복지관"
+    assert report["applicant"]["income_bracket_label"] == "기초생활수급자"
+    assert len(report["applicant"]["vouchers"]) == 2
+    assert "바리스타" in report["chat_analysis"]["core_interests"]
+    assert any(m["step"] == "vision" and m["role"] == "user" for m in report["chat_analysis"]["transcript"])
+    assert any(m["step"] == "simulation" and m["role"] == "user" for m in report["chat_analysis"]["transcript"])
+    assert len(report["chat_analysis"]["counseling_points"]) >= 1
+    assert len(report["user_plan"]["items"]) >= 1
+    assert len(report["user_plan"]["policy_checklist"]) >= 1
+    assert report["verified_sources"]["region_basis"]["is_pilot_2026"] is True
+    assert len(report["verified_sources"]["policy_documents"]) >= 1
+    assert all(doc["document_title"] and doc["excerpt"] for doc in report["verified_sources"]["policy_documents"])
+
     # A changed budget invalidates the draft combinations, not the previously shared plan.
     changed = await client.put(f"/api/v1/sessions/{sid}/budget", json={
         "vouchers": [{"id": "activity", "option": "14"}],

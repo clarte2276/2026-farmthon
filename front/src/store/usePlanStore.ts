@@ -78,7 +78,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
           : s.candidates.slice(0, 3).map((c) => c.id),
       });
     } catch {
-      get().showToast("백엔드 서버에 연결할 수 없어요. 서버가 켜져 있는지 확인해 주세요.");
+      get().showToast("서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.");
     } finally {
       initializing = false;
       set({ bootstrapping: false });

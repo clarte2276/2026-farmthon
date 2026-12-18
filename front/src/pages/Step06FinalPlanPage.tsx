@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ClipboardList,
   Copy,
   FileText,
   Mail,
@@ -14,7 +15,12 @@ import {
 } from "lucide-react";
 import { formatWon } from "../api/client";
 import { fetchDisabilities } from "../api/meta";
-import { fetchExportText } from "../api/planable";
+import {
+  fetchCounselorReport,
+  fetchExportText,
+  type CounselorReportData,
+} from "../api/planable";
+import { CounselorReport } from "../components/common/CounselorReport";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { PlanExpenses } from "../components/common/PlanExpenses";
 import { MobileShell } from "../components/layout/MobileShell";
@@ -32,7 +38,19 @@ const VOUCHER_SHORT_NAMES: Record<string, string> = {
 export const Step06FinalPlanPage: React.FC = () => {
   const { session, activePlanIndex, setStep, resetSession, setTtsText, showToast } = usePlanStore();
   const [showFallbackCopy, setShowFallbackCopy] = useState(false);
+  const [counselorReport, setCounselorReport] = useState<CounselorReportData | null>(null);
+  const [loadingCounselor, setLoadingCounselor] = useState(false);
   const disabilitiesQuery = useQuery({ queryKey: ["meta-disabilities"], queryFn: fetchDisabilities });
+
+  useEffect(() => {
+    setCounselorReport(null);
+  }, [session?.session_id, session?.share_code, activePlanIndex]);
+
+  useEffect(() => {
+    return () => {
+      delete document.documentElement.dataset.printMode;
+    };
+  }, []);
 
   const plan = session?.plans[activePlanIndex] || session?.plans[0];
   const prof = session?.profile;
@@ -89,6 +107,40 @@ export const Step06FinalPlanPage: React.FC = () => {
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
+  const triggerPrint = (mode: "user" | "counselor") => {
+    const prevTitle = document.title;
+    document.documentElement.dataset.printMode = mode;
+    document.title =
+      mode === "counselor" ? "플랜에이블_상담사용_분석보고서" : "플랜에이블_모의이용계획서";
+    const cleanup = () => {
+      delete document.documentElement.dataset.printMode;
+      document.title = prevTitle;
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => window.print());
+    });
+  };
+
+  const handleCounselorPdf = async () => {
+    if (!session || loadingCounselor) return;
+    if (counselorReport) {
+      triggerPrint("counselor");
+      return;
+    }
+    setLoadingCounselor(true);
+    try {
+      const report = await fetchCounselorReport(session.session_id);
+      setCounselorReport(report);
+      triggerPrint("counselor");
+    } catch (err: any) {
+      showToast(err?.message || "상담사용 보고서를 만들지 못했어요. 다시 시도해 주세요.");
+    } finally {
+      setLoadingCounselor(false);
+    }
+  };
+
   const handleExport = async () => {
     if (!session) return;
     try {
@@ -123,6 +175,24 @@ export const Step06FinalPlanPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              onClick={() => triggerPrint("user")}
+              className="touch-btn rounded-xl border border-acc/40 bg-peach text-xs font-extrabold text-pri inline-flex items-center justify-center gap-1"
+            >
+              <Printer className="w-3.5 h-3.5" /> 사용자용 PDF
+            </button>
+            <button
+              type="button"
+              disabled={loadingCounselor}
+              onClick={handleCounselorPdf}
+              className="touch-btn rounded-xl border border-trust/40 bg-mint text-xs font-extrabold text-trust inline-flex items-center justify-center gap-1 disabled:opacity-50"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              {loadingCounselor ? "보고서 정리 중..." : "상담사용 PDF"}
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
               disabled={!shareUrl}
               onClick={handleEmailShare}
               className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
@@ -133,16 +203,9 @@ export const Step06FinalPlanPage: React.FC = () => {
               type="button"
               disabled={!shareUrl}
               onClick={handleCopyShare}
-              className="touch-btn rounded-xl border border-acc/40 bg-peach text-xs font-extrabold text-pri inline-flex items-center justify-center gap-1"
-            >
-              <Share2 className="w-3.5 h-3.5" /> 카톡 복사
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
               className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
             >
-              <Printer className="w-3.5 h-3.5 text-trust" /> 인쇄/PDF
+              <Share2 className="w-3.5 h-3.5 text-pri" /> 링크 복사
             </button>
             <button
               type="button"
@@ -153,7 +216,7 @@ export const Step06FinalPlanPage: React.FC = () => {
             </button>
           </div>
           <p className="text-[11px] text-muted">
-            이메일·카톡에는 링크만 들어가요. 서비스에 접속할 수 있고 링크를 받은 사람은 계획 항목과 금액을 볼 수 있어요.
+            공유 링크를 받은 사람은 계획 항목과 금액을 함께 볼 수 있어요.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -174,6 +237,7 @@ export const Step06FinalPlanPage: React.FC = () => {
         </div>
       }
     >
+      <div className="user-print-doc">
       <StepHeader
         stepCode="06"
         stepLabel="최종 결정"
@@ -271,7 +335,7 @@ export const Step06FinalPlanPage: React.FC = () => {
       {checklist.length > 0 && (
         <section className="mb-4">
           <h3 className="text-xs font-extrabold text-ink mb-2">
-지원받기 전에 확인할 일
+            지원받기 전에 확인할 일
           </h3>
           <div className="space-y-2">
             {checklist.map((item, idx) => {
@@ -335,12 +399,15 @@ export const Step06FinalPlanPage: React.FC = () => {
           </div>
           <textarea
             readOnly
-            rows={6}
+            rows={2}
             value={shareUrl}
             className="w-full rounded-xl border border-line bg-white p-2 text-xs text-ink"
           />
         </div>
       )}
+      </div>
+
+      {counselorReport && <CounselorReport report={counselorReport} />}
     </MobileShell>
   );
 };

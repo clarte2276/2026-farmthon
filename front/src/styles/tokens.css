@@ -92,6 +92,10 @@ html[data-big="true"] .touch-btn {
   .ontori-frames img:not(:first-child) { display: none; }
 }
 
+.counselor-print-doc {
+  display: none;
+}
+
 @media print {
   body {
     background: #fff !important;
@@ -103,5 +107,14 @@ html[data-big="true"] .touch-btn {
   .mobile-shell {
     max-width: 100% !important;
     box-shadow: none !important;
+  }
+  html[data-print-mode="counselor"] {
+    font-size: 13px !important;
+  }
+  html[data-print-mode="counselor"] .user-print-doc {
+    display: none !important;
+  }
+  html[data-print-mode="counselor"] .counselor-print-doc {
+    display: block !important;
   }
 }

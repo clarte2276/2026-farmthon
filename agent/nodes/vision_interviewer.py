@@ -9,6 +9,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
+from agent.nodes.supervisor import make_trace
 from agent.presentation import plain_text
 from agent.prompts import VISION_INTERVIEWER_SYSTEM_PROMPT
 from agent.state import PlanableAgentState, VisionTurnOutput
@@ -130,9 +131,19 @@ def vision_interviewer_node(state: PlanableAgentState) -> dict[str, Any]:
             goals.append(short_goal)
 
     return {
+        "active_agent": "vision_interviewer",
+        "next_agent": "END",
         "messages": [HumanMessage(content=user_text, id=f"vision_u_{turn}"), AIMessage(content=reply, id=f"vision_a_{turn}")],
         "vision_turn_count": turn,
         "vision_summary": {"keywords": keywords[:12], "goals": goals[-5:], "needs": needs[-5:],
                            "ready_for_candidates": ready, "turn_count": turn},
         "assistant_reply": reply, "response_source": source,
+        "agent_trace": [
+            make_trace(
+                agent="vision_interviewer",
+                decision=f"비전 대화 {turn}턴 응답 완료 (추출 키워드 {len(keywords[:12])}개, 후보 탐색 준비={ready})",
+                handoff_to="END",
+                details={"turn": turn, "keywords": keywords[:6], "response_source": source},
+            )
+        ],
     }

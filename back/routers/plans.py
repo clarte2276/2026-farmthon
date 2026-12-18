@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Annotated, Any, List
 
@@ -13,8 +12,9 @@ from agent.ontology_store import get_ontology_store
 from agent.presentation import checklist_for_display, citation_for_display, plain_text
 from agent.tools import get_target_budget
 from back.database import get_db
-from back.models.session import SharedPlan
+from back.models.session import SharedPlan, loads_json
 from back.routers.sessions import get_session_or_404
+from back.services.agent_runner import run_agent_stage
 from back.services.plan_view import plan_view
 from back.services.voucher_calc import KST
 from back.session_access import require_session_access
@@ -26,13 +26,6 @@ VOUCHER_LABELS = {
     "after": "방과후활동",
     "rehab": "발달재활",
 }
-
-
-def _loads(raw: str, default: Any) -> Any:
-    try:
-        return json.loads(raw) if raw else default
-    except Exception:
-        return default
 
 
 def _won(n: int) -> str:
@@ -79,7 +72,7 @@ async def get_shared_plan(
                 status_code=410,
                 detail={"error_code": "SHARE_EXPIRED", "message": "공유 기간이 만료된 이용계획서입니다."},
             )
-    snapshot = _loads(shared.plan_snapshot_json, {})
+    snapshot = loads_json(shared.plan_snapshot_json, {})
     return {
         "share_code": shared.share_code,
         "created_at": shared.created_at.isoformat() if shared.created_at else None,
@@ -92,20 +85,20 @@ async def get_shared_plan(
 async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
     sess = await get_session_or_404(db, session_id)
     store = get_ontology_store()
-    plans = _loads(sess.plans_json, [])
+    plans = loads_json(sess.plans_json, [])
     if sess.status != "confirmed" or not plans:
         raise HTTPException(
             status_code=400,
             detail={"error_code": "PLAN_NOT_READY", "message": "내보낼 계획이 아직 확정되지 않았습니다."},
         )
     idx = min(sess.active_plan_index, len(plans) - 1)
-    budget = _loads(sess.budget_json, {})
+    budget = loads_json(sess.budget_json, {})
     plan = plan_view(plans[idx], budget)
-    onto = _loads(sess.ontology_context_json, {})
-    checklist = checklist_for_display(_loads(sess.policy_checklist_json, []))
-    citations = [citation_for_display(c) for c in _loads(sess.policy_citations_json, [])]
+    onto = loads_json(sess.ontology_context_json, {})
+    checklist = checklist_for_display(loads_json(sess.policy_checklist_json, []))
+    citations = [citation_for_display(c) for c in loads_json(sess.policy_citations_json, [])]
 
-    sec_codes = _loads(sess.secondary_disabilities_json, [])
+    sec_codes = loads_json(sess.secondary_disabilities_json, [])
     dis_names: List[str] = []
     for code in [sess.primary_disability, *sec_codes]:
         if code:
@@ -182,3 +175,18 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
     lines.extend(["", "※ 모의계획이며 실제 신청이 아닙니다."])
     text = "\n".join(lines)
     return {"session_id": sess.id, "share_code": sess.share_code, "text": text}
+
+
+@router.get("/{session_id}/counselor-report", dependencies=[Depends(require_session_access)])
+async def get_counselor_report(session_id: str, db: AsyncSession = Depends(get_db)):
+    sess = await get_session_or_404(db, session_id)
+    plans = loads_json(sess.plans_json, [])
+    if sess.status != "confirmed" or not plans:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "PLAN_NOT_READY", "message": "상담사용 보고서를 생성할 확정 계획이 없습니다."},
+        )
+    out = await run_agent_stage(sess, stage="counselor_report", chat_history=list(sess.messages))
+    report = dict(out.get("counselor_report") or {})
+    report["share_code"] = sess.share_code
+    return report

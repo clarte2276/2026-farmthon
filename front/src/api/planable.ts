@@ -219,6 +219,111 @@ export const finalizePlan = (
 export const fetchExportText = (sessionId: string) =>
   apiFetch<{ session_id: string; share_code: string | null; text: string }>(`/plans/${sessionId}/export-text`);
 
+export interface CounselorReportData {
+  session_id: string;
+  share_code?: string | null;
+  generated_at: string;
+  applicant: {
+    writer_role: string;
+    birth_date: string;
+    age: number | null;
+    region_name: string;
+    sigungu_code: string;
+    is_pilot_2026: boolean;
+    infra_gap_grade: string;
+    livability_index: number | null;
+    welfare_center: string;
+    primary_disability: string;
+    secondary_disabilities: string[];
+    severity: string;
+    income_bracket_label: string;
+    vouchers: { name: string; detail: string; monthly_krw: number | null }[];
+    warnings: { level: string; title: string; message: string }[];
+  };
+  chat_analysis: {
+    summary: string;
+    core_interests: string[];
+    desired_goals: string[];
+    identified_needs: string[];
+    counseling_points: string[];
+    vision_turn_count: number;
+    simulation_request_count: number;
+    transcript: { step: string; role: string; content: string }[];
+  };
+  user_plan: {
+    name: string;
+    strategy: string;
+    description: string;
+    months: number;
+    monthly_voucher_total: number;
+    monthly_limit: number;
+    total_limit: number;
+    target_budget: number;
+    total_cost: number;
+    remaining_budget: number;
+    usage_pct: number;
+    has_pending_cost: boolean;
+    items: {
+      title: string;
+      source_type: string;
+      source_type_label: string;
+      count: number;
+      unit_label: string;
+      unit_price: number | null;
+      subtotal: number | null;
+      badges: string[];
+    }[];
+    expected_changes: string[];
+    policy_checklist: ChecklistItem[];
+  };
+  verified_sources: {
+    region_basis: {
+      region_name: string;
+      is_pilot_2026: boolean;
+      infra_grade_label: string;
+      livability_index: number | null;
+      welfare_facilities: number;
+      barrier_free_tour_count: number;
+      disabled_toilet_count: number;
+      disabled_parking_count: number;
+      poi_cluster_count: number;
+    } | null;
+    disability_basis: {
+      code: string;
+      korean_name: string;
+      is_nhis_coverage_gap: boolean;
+      nhis_device_count: number;
+      kead_device_count: number;
+      mohw_grant_device_count: number;
+      welfare_service_count: number;
+    }[];
+    device_rules: {
+      device_name: string;
+      program_name: string;
+      price_krw: number | null;
+      copay_general_krw: number | null;
+      copay_low_income_krw: number | null;
+      inspection_required: boolean;
+      high_cost_preapproval: boolean;
+      low_income_zero_copay: boolean;
+      rule_names: string[];
+    }[];
+    policy_documents: {
+      chunk_id: string;
+      program_name: string;
+      rule_category: string;
+      document_title: string;
+      section_title: string;
+      page_num: string | null;
+      excerpt: string;
+    }[];
+  };
+  response_source?: AgentResponseSource;
+}
+
+export const fetchCounselorReport = (sessionId: string) =>
+  apiFetch<CounselorReportData>(`/plans/${sessionId}/counselor-report`);
+
 export const fetchSharedPlan = (shareCode: string) =>
   apiFetch<{
     share_code: string;

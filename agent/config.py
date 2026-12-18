@@ -8,7 +8,6 @@ from typing import Any, Dict, Optional
 
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
-from openai import OpenAI
 
 from agent.llm_quota import reserve_openrouter_call
 
@@ -99,18 +98,6 @@ def get_openrouter_llm(
     )
 
 
-def get_openrouter_openai_client() -> OpenAI:
-    """Standalone OpenAI-compatible client pointed at OpenRouter (for direct tests)."""
-    return OpenAI(
-        api_key=get_openrouter_api_key(),
-        base_url=os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL),
-        default_headers={
-            "HTTP-Referer": os.getenv("OPENROUTER_SITE_URL", "http://localhost:5173"),
-            "X-Title": os.getenv("OPENROUTER_APP_NAME", "Planable-2026-Farmthon"),
-        },
-    )
-
-
 def get_langsmith_project() -> str:
     return (
         os.getenv("LANGSMITH_PROJECT")
@@ -151,12 +138,13 @@ def build_runnable_config(
     return {
         "configurable": {"thread_id": session_id},
         "run_name": f"planable_{intent_stage}",
-        "tags": ["planable", intent_stage, disability_code or "unknown"],
+        "tags": ["planable", "multi-agent", intent_stage, disability_code or "unknown"],
         "metadata": {
             "session_id": session_id,
             "sigungu_code": sigungu_code,
             "disability_code": disability_code,
-            "model": get_openrouter_model(reasoning=(intent_stage == "compose_plans")),
+            "architecture": "neuro-symbolic-multi-agent",
+            "model": get_openrouter_model(reasoning=(intent_stage in {"compose_plans", "counselor_report"})),
             "langsmith_project": get_langsmith_project(),
             "langsmith_enabled": is_langsmith_enabled(),
         },

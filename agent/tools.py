@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
-from langchain_core.tools import tool
-
 from agent.ontology_store import get_ontology_store, normalize_disability_code
 
 
@@ -213,16 +211,3 @@ def calculate_personal_budget(
         "is_within_budget": remaining >= 0,
         "overflow_amount": abs(remaining) if remaining < 0 else 0,
     }
-
-
-def get_langchain_tools():
-    """Return LangChain @tool wrappers for ToolNode / llm.bind_tools."""
-    return [
-        tool(lookup_region_profile),
-        tool(check_coverage_gap),
-        tool(search_assistive_devices),
-        tool(search_welfare_services),
-        tool(get_nhis_benefit_rules),
-        tool(search_policy_chunks),
-        tool(calculate_personal_budget),
-    ]

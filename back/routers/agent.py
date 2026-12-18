@@ -18,7 +18,7 @@ from agent.plan_rules import apply_counts, limit_counts, plan_months, total_cost
 from agent.tools import get_target_budget
 from back.config import settings
 from back.database import AsyncSessionLocal, get_db
-from back.models.session import ChatMessage, PlanSession, SharedPlan
+from back.models.session import ChatMessage, PlanSession, SharedPlan, loads_json
 from back.routers.plans import public_plan_snapshot
 from back.routers.sessions import clear_confirmation, clear_plans, get_session_or_404, serialize_session
 from back.schemas.plan import ComposePlansRequest, FinalizePlanRequest, ModifyPlanRequest
@@ -30,13 +30,6 @@ from back.session_access import require_session_write_access, session_expires_at
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 logger = logging.getLogger(__name__)
 WRITE_ACCESS = [Depends(require_session_write_access)]
-
-
-def _loads(raw: str, default: Any) -> Any:
-    try:
-        return json.loads(raw) if raw else default
-    except Exception:
-        return default
 
 
 def _wants_sse(request: Request, stream: bool | None) -> bool:
@@ -219,7 +212,7 @@ async def compose_plans(
     sess = await get_session_or_404(db, session_id)
     check_rate_limit(session_id)
     ids = payload.selected_candidate_ids
-    available_ids = {c["id"] for c in usable_candidates(_loads(sess.candidates_json, []))}
+    available_ids = {c["id"] for c in usable_candidates(loads_json(sess.candidates_json, []))}
     if len(ids) != len(set(ids)) or not set(ids) <= available_ids:
         raise HTTPException(422, detail={"error_code": "INVALID_CANDIDATES", "message": "현재 후보에서 중복 없이 선택해 주세요."})
 
@@ -253,7 +246,7 @@ async def modify_plan(
     sess = await get_session_or_404(db, session_id)
     check_rate_limit(session_id)
 
-    plans = _loads(sess.plans_json, [])
+    plans = loads_json(sess.plans_json, [])
     if not plans or payload.active_plan_index >= len(plans):
         raise HTTPException(
             status_code=400,
@@ -286,7 +279,7 @@ async def modify_plan(
     sess.current_step = 5
     await db.commit()
 
-    views = [plan_view(p, _loads(sess.budget_json, {})) for p in updated_plans]
+    views = [plan_view(p, loads_json(sess.budget_json, {})) for p in updated_plans]
     active = views[payload.active_plan_index]
     return {
         "session_id": sess.id,
@@ -311,7 +304,7 @@ async def finalize_plan(
     sess = await get_session_or_404(db, session_id)
     check_rate_limit(session_id)
 
-    plans = _loads(sess.plans_json, [])
+    plans = loads_json(sess.plans_json, [])
     if not plans or payload.active_plan_index >= len(plans):
         raise HTTPException(
             status_code=400,
@@ -326,7 +319,7 @@ async def finalize_plan(
             detail={"error_code": "COUNT_MISMATCH", "message": "항목 횟수 개수가 일치하지 않습니다."},
         )
 
-    budget = _loads(sess.budget_json, {})
+    budget = loads_json(sess.budget_json, {})
     months = plan_months(budget)
     target_budget = get_target_budget(budget)
     allowed = limit_counts(items, months, payload.final_counts)

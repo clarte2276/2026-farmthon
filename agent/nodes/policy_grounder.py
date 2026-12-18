@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from agent.nodes.supervisor import make_trace
 from agent.ontology_store import get_ontology_store, normalize_disability_code
 from agent.presentation import INSPECTION, NO_COVERAGE, PREAPPROVAL, ZERO_COPAY, citation_for_display, policy_detail
 from agent.state import PlanableAgentState
@@ -126,7 +127,18 @@ def policy_grounder_node(state: PlanableAgentState) -> Dict[str, Any]:
     citations = [citation_for_display(ch) for ch in rag_res.get("chunks", [])]
 
     return {
+        "active_agent": "policy_grounder",
+        "next_agent": "END",
         "policy_checklist": checklist,
         "policy_citations": citations,
         "assistant_reply": "모의 이용계획서를 만들었어요. 지원받기 전에 확인할 일도 함께 담았어요.",
+        "agent_trace": [
+            make_trace(
+                agent="policy_grounder",
+                decision=f"최종 이용계획 정책 검증 완료 (체크리스트 {len(checklist)}건, 정책 출처 {len(citations)}건)",
+                handoff_to="END",
+                ontology_applied=[item["rule_id"] for item in checklist],
+                details={"checklist_count": len(checklist), "citation_count": len(citations)},
+            )
+        ],
     }

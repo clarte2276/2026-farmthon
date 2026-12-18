@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from agent.config import build_runnable_config
 from agent.graph import get_planable_graph
 from back.config import settings
-from back.models.session import ChatMessage, PlanSession
+from back.models.session import ChatMessage, PlanSession, loads_json
 
 # Optional, bounded single-worker limiter. A value of zero disables it.
 _RATE_BUCKETS: OrderedDict[str, Deque[float]] = OrderedDict()
@@ -43,13 +43,6 @@ def check_rate_limit(session_id: str) -> None:
     bucket.append(now)
 
 
-def _loads(raw: str, default: Any) -> Any:
-    try:
-        return json.loads(raw) if raw else default
-    except Exception:
-        return default
-
-
 def session_to_profile_dict(sess: PlanSession) -> Dict[str, Any]:
     return {
         "writer_role": sess.writer_role,
@@ -60,7 +53,7 @@ def session_to_profile_dict(sess: PlanSession) -> Dict[str, Any]:
         "sigungu_code": sess.sigungu_code,
         "welfare_center": sess.welfare_center,
         "primary_disability": sess.primary_disability,
-        "secondary_disabilities": _loads(sess.secondary_disabilities_json, []),
+        "secondary_disabilities": loads_json(sess.secondary_disabilities_json, []),
         "severity": sess.severity,
         "income_bracket": sess.income_bracket,
     }
@@ -74,13 +67,13 @@ def hydrate_agent_state(
 ) -> Dict[str, Any]:
     """Build complete LangGraph input state from DB snapshot so sessions survive server restarts."""
     profile = session_to_profile_dict(sess)
-    budget = _loads(sess.budget_json, {})
-    vision_summary = _loads(sess.vision_summary_json, {})
-    ontology_context = _loads(sess.ontology_context_json, {})
-    warnings = _loads(sess.warnings_json, [])
-    candidates = _loads(sess.candidates_json, [])
-    selected_ids = _loads(sess.selected_candidate_ids_json, [])
-    plans = _loads(sess.plans_json, [])
+    budget = loads_json(sess.budget_json, {})
+    vision_summary = loads_json(sess.vision_summary_json, {})
+    ontology_context = loads_json(sess.ontology_context_json, {})
+    warnings = loads_json(sess.warnings_json, [])
+    candidates = loads_json(sess.candidates_json, [])
+    selected_ids = loads_json(sess.selected_candidate_ids_json, [])
+    plans = loads_json(sess.plans_json, [])
 
     lc_messages: List[Any] = []
     if chat_history:
@@ -105,11 +98,17 @@ def hydrate_agent_state(
         "selected_candidate_ids": selected_ids,
         "plans": plans,
         "active_plan_index": sess.active_plan_index,
-        "policy_citations": _loads(sess.policy_citations_json, []),
+        "policy_checklist": loads_json(sess.policy_checklist_json, []),
+        "policy_citations": loads_json(sess.policy_citations_json, []),
         "budget_retry_count": 0,
     }
     if lc_messages and stage in ("recommend_candidates", "vision_chat"):
         state["messages"] = lc_messages
+    if chat_history and stage == "counselor_report":
+        state["chat_history"] = [
+            {"step": m.step, "role": m.role, "content": m.content}
+            for m in chat_history
+        ]
     if extra:
         state.update(extra)
     return state

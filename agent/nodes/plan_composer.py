@@ -11,6 +11,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
+from agent.nodes.supervisor import make_trace
 from agent.plan_rules import apply_counts, count_kind, item_price, limit_counts, plan_item, plan_months, update_totals
 from agent.presentation import plain_text
 from agent.prompts import PLAN_COMPOSER_SYSTEM_PROMPT
@@ -107,9 +108,19 @@ def plan_composer_node(state: PlanableAgentState) -> dict[str, Any]:
         except Exception as exc:
             logger.warning("OpenRouter plan notes unavailable (%s)", type(exc).__name__)
     return {
+        "active_agent": "plan_composer",
+        "next_agent": "budget_guard",
         "plans": plans, "active_plan_index": 0,
         "assistant_reply": "활동에 맞는 횟수로 세 가지 조합을 만들었어요. 남는 돈은 그대로 두었어요.",
         "response_source": source,
+        "agent_trace": [
+            make_trace(
+                agent="plan_composer",
+                decision=f"선택 후보 {len(selected)}건으로 조합 {len(plans)}종 구성 완료 -> 예산 검증 전달",
+                handoff_to="budget_guard",
+                details={"selected_count": len(selected), "plan_count": len(plans), "response_source": source},
+            )
+        ],
     }
 
 
@@ -131,7 +142,25 @@ def budget_guard_node(state: PlanableAgentState) -> dict[str, Any]:
             "code": "BUDGET_EXCEEDED", "level": "error", "title": "예산을 넘었어요",
             "message": f"희망 예산을 {max_overflow:,}원 넘었어요. 횟수를 줄여 주세요.",
         })
+    next_retry = retry + int(bool(max_overflow))
+    will_recompose = stage == "compose_plans" and max_overflow > 0 and next_retry < 2
+    handoff = "plan_composer" if will_recompose else "END"
     return {
+        "active_agent": "budget_guard",
+        "next_agent": handoff,
         "plans": plans, "budget_valid": max_overflow == 0, "budget_overflow_amount": max_overflow,
-        "budget_retry_count": retry + int(bool(max_overflow)), "warnings": warnings,
+        "budget_retry_count": next_retry, "warnings": warnings,
+        "agent_trace": [
+            make_trace(
+                agent="budget_guard",
+                decision=(
+                    f"예산 초과 {max_overflow:,}원 감지 -> plan_composer 재구성 요청"
+                    if will_recompose
+                    else ("예산·횟수 제약 검증 통과" if max_overflow == 0 else f"예산 초과 {max_overflow:,}원 경고 첨부 후 종료")
+                ),
+                handoff_to=handoff,
+                ontology_applied=["BudgetConstraint", "CountCapRules"],
+                details={"target_budget": target, "max_overflow": max_overflow, "retry_count": next_retry},
+            )
+        ],
     }

@@ -165,10 +165,6 @@ export const Step01ProfilePage: React.FC = () => {
         subtitle="사는 지역과 장애유형을 선택하면 알아볼 수 있는 도움을 안내해 드려요."
       />
 
-      <p className="mb-5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-muted">
-        공개 시연용입니다. AI를 이용하면 대화와 계획에 필요한 일부 정보가 외부 AI 서비스로 전송될 수 있어요. 실제 생년월일, 장애·소득 정보나 개인정보를 입력하지 마세요.
-      </p>
-
       {/* 1. 작성자 */}
       <section className="mb-5">
         <label className="block text-xs font-extrabold text-ink mb-2">작성하는 분</label>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from agent.nodes.supervisor import make_trace
 from agent.ontology_store import normalize_disability_code
 from agent.state import PlanableAgentState
 from agent.tools import check_coverage_gap, lookup_region_profile
@@ -134,7 +135,23 @@ def profile_validator_node(state: PlanableAgentState) -> Dict[str, Any]:
         parts.append("건강보험 보조기기 지원이 없어서 다른 지원 제도를 살펴볼게요.")
 
     return {
+        "active_agent": "profile_validator",
+        "next_agent": "END",
         "ontology_context": existing_ctx,
         "warnings": warnings,
         "assistant_reply": " ".join(parts) if parts else "이용자 정보를 확인했어요.",
+        "agent_trace": [
+            make_trace(
+                agent="profile_validator",
+                decision=f"지역·장애유형 온톨로지 검증 완료 (추론 규칙 {len(inferred_rules)}건, 경고 {len(warnings)}건)",
+                handoff_to="END",
+                ontology_applied=inferred_rules,
+                details={
+                    "is_pilot_2026_r1": is_pilot_r1,
+                    "infra_gap_grade": infra_grade,
+                    "coverage_gap_count": len(gap_types),
+                    "warning_codes": [w["code"] for w in warnings],
+                },
+            )
+        ],
     }

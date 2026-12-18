@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
+from agent.nodes.supervisor import make_trace
 from agent.ontology_store import normalize_disability_code
 from agent.presentation import INSPECTION, PREAPPROVAL, ZERO_COPAY, citation_for_display, plain_text
 from agent.prompts import CANDIDATE_RECOMMENDER_SYSTEM_PROMPT
@@ -99,8 +100,27 @@ def ontology_enricher_node(state: PlanableAgentState) -> Dict[str, Any]:
     citations = [citation_for_display(ch) for ch in policy_res.get("chunks", [])]
 
     return {
+        "active_agent": "ontology_enricher",
+        "next_agent": "candidate_recommender",
         "ontology_context": onto_ctx,
         "policy_citations": citations,
+        "agent_trace": [
+            make_trace(
+                agent="ontology_enricher",
+                decision=(
+                    f"온톨로지 지식 조회 완료 (보조기기 {len(devices_res.get('top_devices', []))}건, "
+                    f"복지서비스 {len(services_res.get('top_services', []))}건, 정책 근거 {len(citations)}건)"
+                ),
+                handoff_to="candidate_recommender",
+                ontology_applied=list(onto_ctx.get("inferred_rules") or []),
+                details={
+                    "disability_code": dcode,
+                    "devices_found": len(devices_res.get("top_devices", [])),
+                    "services_found": len(services_res.get("top_services", [])),
+                    "policy_chunks": len(citations),
+                },
+            )
+        ],
     }
 
 
@@ -276,16 +296,37 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
             if verified:
                 if len(verified) < 6:
                     verified.extend([c for c in grounded if c["id"] not in seen_ids][:6 - len(verified)])
+                top_verified = verified[:9]
                 return {
-                    "candidates": verified[:9],
-                    "assistant_reply": f"이야기에 맞는 활동과 도움 {len(verified[:9])}가지를 골랐어요.",
+                    "active_agent": "candidate_recommender",
+                    "next_agent": "END",
+                    "candidates": top_verified,
+                    "assistant_reply": f"이야기에 맞는 활동과 도움 {len(top_verified)}가지를 골랐어요.",
                     "response_source": "openrouter",
+                    "agent_trace": [
+                        make_trace(
+                            agent="candidate_recommender",
+                            decision=f"온톨로지 검증 후보 {len(top_verified)}건 선별 완료 (OpenRouter 순위 반영)",
+                            handoff_to="END",
+                            details={"candidate_count": len(top_verified), "response_source": "openrouter"},
+                        )
+                    ],
                 }
         except Exception as exc:
             logger.warning("OpenRouter candidate_recommender fallback (%s)", type(exc).__name__)
 
     return {
+        "active_agent": "candidate_recommender",
+        "next_agent": "END",
         "candidates": grounded,
         "assistant_reply": f"함께 살펴볼 활동과 도움 {len(grounded)}가지를 정리했어요.",
         "response_source": "local_rules",
+        "agent_trace": [
+            make_trace(
+                agent="candidate_recommender",
+                decision=f"온톨로지 검증 후보 {len(grounded)}건 정리 완료 (규칙 기반 선별)",
+                handoff_to="END",
+                details={"candidate_count": len(grounded), "response_source": "local_rules"},
+            )
+        ],
     }
