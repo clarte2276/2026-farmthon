@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, Minus, Plus, Sparkles } from "lucide-react";
 import { formatWon } from "../api/client";
-import { finalizePlan, modifyPlan, type AgentResponseSource } from "../api/planable";
+import { createCounselorShare, finalizePlan, modifyPlan, type AgentResponseSource } from "../api/planable";
 import { AgentReplySource } from "../components/common/AgentReplySource";
 import { ConfirmModal } from "../components/common/ConfirmModal";
+import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { PlanTabs } from "../components/common/PlanTabs";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
-import { hasPendingCosts, itemCostLabel, limitPlanCounts, PENDING_COST_NOTE, unitCostLabel } from "../planPresentation";
+import { hasPendingCosts, itemCostLabel, limitPlanCounts, PENDING_COST_NOTE, SOURCE_TYPE_META, unitCostLabel } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 export const Step05SimulatePage: React.FC = () => {
@@ -20,6 +21,7 @@ export const Step05SimulatePage: React.FC = () => {
     setActivePlanIndex,
     simCounts,
     setSimCounts,
+    setCounselorBundle,
     setTtsText,
     showToast,
   } = usePlanStore();
@@ -35,6 +37,11 @@ export const Step05SimulatePage: React.FC = () => {
   const [highlighted, setHighlighted] = useState<number[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
+  const [finalizeSteps, setFinalizeSteps] = useState<ProgressStepItem[]>([
+    { step: 1, label: "사용자용 모의 이용계획서 만들기", status: "pending" },
+    { step: 2, label: "대화 기록과 출처 자료 분석하기", status: "pending" },
+    { step: 3, label: "상담사용 보고서 함께 정리하기", status: "pending" },
+  ]);
   const busy = aiLoading || finalizing;
 
   // Initialize local counts if empty
@@ -89,19 +96,57 @@ export const Step05SimulatePage: React.FC = () => {
 
   const handleConfirmFinalize = async () => {
     if (!session || busy || overflow) return;
+    setConfirmOpen(false);
     setFinalizing(true);
+    setFinalizeSteps([
+      { step: 1, label: "사용자용 모의 이용계획서 만들기", status: "active" },
+      { step: 2, label: "대화 기록과 출처 자료 분석하기", status: "pending" },
+      { step: 3, label: "상담사용 보고서 함께 정리하기", status: "pending" },
+    ]);
     try {
       const res = await finalizePlan(session.session_id, activePlanIndex, counts);
       setSession(res.session);
-      setConfirmOpen(false);
+      setFinalizeSteps([
+        { step: 1, label: "사용자용 모의 이용계획서 만들기", status: "done" },
+        { step: 2, label: "대화 기록과 출처 자료 분석하기", status: "active" },
+        { step: 3, label: "상담사용 보고서 함께 정리하기", status: "pending" },
+      ]);
+      const counselor = await createCounselorShare(res.session.session_id).catch(() => null);
+      if (counselor) {
+        setCounselorBundle(counselor.report, counselor.share_code);
+      }
+      setFinalizeSteps([
+        { step: 1, label: "사용자용 모의 이용계획서 만들기", status: "done" },
+        { step: 2, label: "대화 기록과 출처 자료 분석하기", status: "done" },
+        { step: 3, label: "상담사용 보고서 함께 정리하기", status: "done" },
+      ]);
+      await new Promise((r) => window.setTimeout(r, 350));
       setStep("6");
     } catch (err: any) {
       showToast(err?.message || "최종 계획 확정 중 문제가 생겼어요.");
-      setConfirmOpen(false);
     } finally {
       setFinalizing(false);
     }
   };
+
+  if (finalizing) {
+    return (
+      <MobileShell stepNum={5}>
+        <StepHeader
+          stepCode="05"
+          stepLabel="최종 계획 정리"
+          title="계획서를 만들고 있어요"
+          subtitle="사용자용 이용계획서와 상담사용 분석 보고서를 함께 준비하고 있어요."
+        />
+        <LoadingSteps
+          variant="jump"
+          title="온토리가 계획서를 정리하고 있어요"
+          subtitle="완료되면 바로 결과 화면으로 이동해요."
+          steps={finalizeSteps}
+        />
+      </MobileShell>
+    );
+  }
 
   if (!plan) {
     return (
@@ -206,7 +251,14 @@ export const Step05SimulatePage: React.FC = () => {
             >
               <div className="flex items-start justify-between gap-2 mb-2">
                 <div>
-                  <div className="text-sm font-extrabold text-ink">{it.title}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${SOURCE_TYPE_META[it.source_type].badgeClass}`}
+                    >
+                      {SOURCE_TYPE_META[it.source_type].label}
+                    </span>
+                    <span className="text-sm font-extrabold text-ink">{it.title}</span>
+                  </div>
                   <div className="text-[11px] text-muted mt-0.5">
                     {unitCostLabel(it)}
                   </div>

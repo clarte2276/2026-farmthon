@@ -6,11 +6,16 @@ export function Ontori({ pose, className = "" }: { pose: Pose; className?: strin
   return <img src={asset(pose)} alt="" decoding="async" className={`no-print object-contain ${className}`} />;
 }
 
-export function OntoriLoading() {
+export function OntoriLoading({ variant = "load" }: { variant?: "load" | "jump" }) {
+  const frames = variant === "jump" ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4];
+  const prefix = variant === "jump" ? "s" : "l";
   return (
-    <div className="ontori-frames no-print relative mb-3 h-32 w-[75px]" aria-hidden="true">
-      {[1, 2, 3, 4].map((frame) => (
-        <img key={frame} className="absolute inset-0 h-full w-full object-contain" src={asset(`l${frame}`)} alt="" />
+    <div
+      className={`${variant === "jump" ? "ontori-star-frames w-[96px]" : "ontori-frames w-[75px]"} no-print relative mb-3 h-32`}
+      aria-hidden="true"
+    >
+      {frames.map((frame) => (
+        <img key={frame} className="absolute inset-0 h-full w-full object-contain" src={asset(`${prefix}${frame}`)} alt="" />
       ))}
     </div>
   );

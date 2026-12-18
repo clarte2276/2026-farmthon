@@ -12,12 +12,18 @@ interface LoadingStepsProps {
   title: string;
   subtitle: string;
   steps: ProgressStepItem[];
+  variant?: "load" | "jump";
 }
 
-export const LoadingSteps: React.FC<LoadingStepsProps> = ({ title, subtitle, steps }) => {
+export const LoadingSteps: React.FC<LoadingStepsProps> = ({
+  title,
+  subtitle,
+  steps,
+  variant = "load",
+}) => {
   return (
     <div className="py-10 flex flex-col items-center text-center">
-      <OntoriLoading />
+      <OntoriLoading variant={variant} />
       <h2 className="text-lg font-extrabold text-ink">{title}</h2>
       <p className="text-xs text-muted mt-1 max-w-[280px]">{subtitle}</p>
 

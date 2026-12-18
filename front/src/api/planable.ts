@@ -324,15 +324,22 @@ export interface CounselorReportData {
 export const fetchCounselorReport = (sessionId: string) =>
   apiFetch<CounselorReportData>(`/plans/${sessionId}/counselor-report`);
 
+export const createCounselorShare = (sessionId: string) =>
+  apiFetch<{ share_code: string; report: CounselorReportData }>(`/plans/${sessionId}/counselor-share`, {
+    method: "POST",
+  });
+
 export const fetchSharedPlan = (shareCode: string) =>
   apiFetch<{
     share_code: string;
+    report_type?: "user" | "counselor";
     created_at: string | null;
     expires_at: string | null;
-    snapshot: {
+    snapshot?: {
       budget: Pick<SessionState["budget"], "months" | "target_budget" | "total_limit">;
       plan: (Pick<PlanOption, "name" | "total_cost" | "remaining_budget"> & {
         items: Pick<PlanItem, "title" | "count" | "unit_label" | "unit_price">[];
       }) | null;
     };
+    counselor_report?: CounselorReportData;
   }>(`/plans/shared/${encodeURIComponent(shareCode)}`);

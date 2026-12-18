@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import json
+import secrets
 from datetime import datetime, timezone
 from typing import Annotated, Any, List
 
@@ -17,7 +20,7 @@ from back.routers.sessions import get_session_or_404
 from back.services.agent_runner import run_agent_stage
 from back.services.plan_view import plan_view
 from back.services.voucher_calc import KST
-from back.session_access import require_session_access
+from back.session_access import require_session_access, require_session_write_access, session_expires_at
 
 router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
 VOUCHER_LABELS = {
@@ -73,8 +76,20 @@ async def get_shared_plan(
                 detail={"error_code": "SHARE_EXPIRED", "message": "공유 기간이 만료된 이용계획서입니다."},
             )
     snapshot = loads_json(shared.plan_snapshot_json, {})
+    if snapshot.get("report_type") == "counselor" and isinstance(snapshot.get("counselor_report"), dict):
+        counselor_report = dict(snapshot["counselor_report"])
+        counselor_report.pop("session_id", None)
+        counselor_report["share_code"] = shared.share_code
+        return {
+            "share_code": shared.share_code,
+            "report_type": "counselor",
+            "created_at": shared.created_at.isoformat() if shared.created_at else None,
+            "expires_at": shared.expires_at.isoformat() if shared.expires_at else None,
+            "counselor_report": counselor_report,
+        }
     return {
         "share_code": shared.share_code,
+        "report_type": "user",
         "created_at": shared.created_at.isoformat() if shared.created_at else None,
         "expires_at": shared.expires_at.isoformat() if shared.expires_at else None,
         "snapshot": public_plan_snapshot(snapshot),
@@ -127,7 +142,7 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
     today_txt = datetime.now(KST).strftime("%Y.%m.%d")
 
     lines = [
-        "플랜에이블 개인예산 모의 이용계획서",
+        "온토리 개인예산 모의 이용계획서",
         f"[{plan.get('name', '선택 조합')}] · 작성일 {today_txt}",
         "",
         f"이용자: {age_txt} · {sess.sido} {sess.sigungu}{pilot_txt}",
@@ -190,3 +205,35 @@ async def get_counselor_report(session_id: str, db: AsyncSession = Depends(get_d
     report = dict(out.get("counselor_report") or {})
     report["share_code"] = sess.share_code
     return report
+
+
+@router.post("/{session_id}/counselor-share", dependencies=[Depends(require_session_write_access)])
+async def create_counselor_share(session_id: str, db: AsyncSession = Depends(get_db)):
+    sess = await get_session_or_404(db, session_id)
+    plans = loads_json(sess.plans_json, [])
+    if sess.status != "confirmed" or not plans:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "PLAN_NOT_READY", "message": "상담사용 보고서를 생성할 확정 계획이 없습니다."},
+        )
+    out = await run_agent_stage(sess, stage="counselor_report", chat_history=list(sess.messages))
+    report = dict(out.get("counselor_report") or {})
+    share_code = base64.b32encode(secrets.token_bytes(10)).decode("ascii")
+    while await db.get(SharedPlan, share_code) is not None:
+        share_code = base64.b32encode(secrets.token_bytes(10)).decode("ascii")
+    stored_report = {k: v for k, v in report.items() if k != "session_id"}
+    stored_report["share_code"] = share_code
+    db.add(
+        SharedPlan(
+            share_code=share_code,
+            session_id=sess.id,
+            plan_snapshot_json=json.dumps(
+                {"report_type": "counselor", "counselor_report": stored_report},
+                ensure_ascii=False,
+            ),
+            expires_at=session_expires_at(sess.created_at),
+        )
+    )
+    await db.commit()
+    report["share_code"] = share_code
+    return {"share_code": share_code, "report": report}

@@ -198,7 +198,7 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
 
     exp = await client.get(f"/api/v1/plans/{sid}/export-text")
     assert exp.status_code == 200
-    assert "플랜에이블 개인예산 모의 이용계획서" in exp.json()["text"]
+    assert "온토리 개인예산 모의 이용계획서" in exp.json()["text"]
     assert "지적장애" in exp.json()["text"]
     assert "바우처:" in exp.json()["text"]
 
@@ -222,6 +222,20 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     assert report["verified_sources"]["region_basis"]["is_pilot_2026"] is True
     assert len(report["verified_sources"]["policy_documents"]) >= 1
     assert all(doc["document_title"] and doc["excerpt"] for doc in report["verified_sources"]["policy_documents"])
+
+    # 12. Counselor share endpoint creates a separate web-viewable share link
+    c_share = await client.post(f"/api/v1/plans/{sid}/counselor-share")
+    assert c_share.status_code == 200
+    c_code = c_share.json()["share_code"]
+    assert len(c_code) == 16 and c_code != share_code
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as counselor_reader:
+        c_shared = await counselor_reader.get(f"/api/v1/plans/shared/{c_code}")
+    assert c_shared.status_code == 200
+    c_body = c_shared.json()
+    assert c_body["report_type"] == "counselor"
+    assert sid not in c_shared.text
+    assert c_body["counselor_report"]["applicant"]["welfare_center"] == "제주장애인종합복지관"
+    assert len(c_body["counselor_report"]["verified_sources"]["policy_documents"]) >= 1
 
     # A changed budget invalidates the draft combinations, not the previously shared plan.
     changed = await client.put(f"/api/v1/sessions/{sid}/budget", json={

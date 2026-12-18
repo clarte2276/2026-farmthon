@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { ApiError } from "../api/client";
-import { createSession, getCurrentSession, type SessionState } from "../api/planable";
+import {
+  createSession,
+  getCurrentSession,
+  type CounselorReportData,
+  type SessionState,
+} from "../api/planable";
 
 export type WizardStep = "1a" | "1b" | "2" | "3" | "4" | "5" | "6";
 
@@ -18,6 +23,8 @@ interface PlanStore {
   selectedCandidateIds: string[];
   activePlanIndex: number;
   simCounts: number[];
+  counselorReport: CounselorReportData | null;
+  counselorShareCode: string | null;
 
   initSession: () => Promise<void>;
   resetSession: () => Promise<void>;
@@ -30,6 +37,7 @@ interface PlanStore {
   setSelectedCandidateIds: (ids: string[]) => void;
   setActivePlanIndex: (idx: number) => void;
   setSimCounts: (counts: number[]) => void;
+  setCounselorBundle: (report: CounselorReportData | null, shareCode: string | null) => void;
 }
 
 function stepFromSession(s: SessionState): WizardStep {
@@ -58,6 +66,8 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   selectedCandidateIds: [],
   activePlanIndex: 0,
   simCounts: [],
+  counselorReport: null,
+  counselorShareCode: null,
 
   initSession: async () => {
     if (initializing) return;
@@ -90,7 +100,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     try {
       const s = await createSession();
       get().setSession(s);
-      set({ step: "1a" });
+      set({ step: "1a", counselorReport: null, counselorShareCode: null });
     } catch {
       get().showToast("새 계획을 시작하지 못했어요. 기존 계획은 그대로 남아 있어요.");
     } finally {
@@ -99,14 +109,20 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   setSession: (s) => {
+    const prev = get().session;
     const idx = s.active_plan_index;
     const plan = s.plans[idx];
     const candidateIds = new Set(s.candidates.map((c) => c.id));
+    const keepCounselor =
+      s.status === "confirmed" &&
+      prev?.session_id === s.session_id &&
+      prev?.share_code === s.share_code;
     set({
       session: s,
       selectedCandidateIds: get().selectedCandidateIds.filter((id) => candidateIds.has(id)),
       activePlanIndex: idx,
       simCounts: plan?.items.map((it) => it.count) ?? [],
+      ...(keepCounselor ? {} : { counselorReport: null, counselorShareCode: null }),
     });
   },
 
@@ -145,4 +161,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   setSimCounts: (simCounts) => set({ simCounts }),
+
+  setCounselorBundle: (counselorReport, counselorShareCode) =>
+    set({ counselorReport, counselorShareCode }),
 }));
