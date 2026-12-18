@@ -196,7 +196,7 @@ export const Step04PlansPage: React.FC = () => {
                     key={idx}
                     className="pb-3 border-b border-line last:border-b-0 last:pb-0"
                   >
-                    {isActivity ? (
+                    {isActivity && progCount > 0 ? (
                       <button
                         type="button"
                         aria-expanded={isOpen}
@@ -225,7 +225,7 @@ export const Step04PlansPage: React.FC = () => {
                             </div>
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-trust mt-0.5">
                               <MapPin className="w-3 h-3" />
-                              {progCount > 0 ? `지역 프로그램 ${progCount}건` : "지역 프로그램"}
+                              지역 프로그램 {progCount}건
                               {isOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                             </span>
                           </div>
@@ -260,7 +260,7 @@ export const Step04PlansPage: React.FC = () => {
                         ))}
                       </div>
                     )}
-                    {isActivity && isOpen && (
+                    {isActivity && progCount > 0 && isOpen && (
                       <LocalProgramList programs={it.local_programs} regionLabel={regionLabel} />
                     )}
                   </div>

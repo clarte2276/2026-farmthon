@@ -261,25 +261,27 @@ export const Step03CandidatesPage: React.FC = () => {
                     </span>
 
                     {isActivity && (
-                      <button
-                        type="button"
-                        aria-expanded={isOpen}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setExpandedId(isOpen ? null : c.id);
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-trust"
-                      >
-                        <MapPin className="w-3 h-3" />
-                        <span>
-                          {progCount > 0 ? `지역 프로그램 ${progCount}건` : "지역 프로그램 보기"}
-                        </span>
-                        {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      </button>
+                      progCount > 0 ? (
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedId(isOpen ? null : c.id);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-trust"
+                        >
+                          <MapPin className="w-3 h-3" />
+                          <span>지역 프로그램 {progCount}건</span>
+                          {isOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-muted">지역 내 등록 프로그램 없음</span>
+                      )
                     )}
                   </div>
 
-                  {isActivity && isOpen && (
+                  {isActivity && progCount > 0 && isOpen && (
                     <div
                       className="pl-7"
                       onClick={(e) => e.stopPropagation()}

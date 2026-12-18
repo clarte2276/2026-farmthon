@@ -60,7 +60,7 @@ def _save_recommendation(sess: PlanSession, out: dict[str, Any]) -> None:
 def _recommendation_payload(sess: PlanSession, out: dict[str, Any]) -> dict[str, Any]:
     return {
         "session_id": sess.id,
-        "candidates": [item_view(c, sido=sess.sido, sigungu=sess.sigungu) for c in out.get("candidates") or []],
+        "candidates": [item_view(c, sido=sess.sido, sigungu=sess.sigungu, age=sess.age) for c in out.get("candidates") or []],
         "policy_citations": out.get("policy_citations") or [],
         "assistant_reply": out.get("assistant_reply", ""),
         "response_source": out.get("response_source", "local_rules"),
@@ -234,7 +234,7 @@ async def compose_plans(
     sess.current_step = 4
     await db.commit()
 
-    views = [plan_view(p, loads_json(sess.budget_json, {}), sido=sess.sido, sigungu=sess.sigungu) for p in plans]
+    views = [plan_view(p, loads_json(sess.budget_json, {}), sido=sess.sido, sigungu=sess.sigungu, age=sess.age) for p in plans]
     return {
         "session_id": sess.id,
         "plans": views,
@@ -288,7 +288,7 @@ async def modify_plan(
     sess.current_step = 5
     await db.commit()
 
-    views = [plan_view(p, loads_json(sess.budget_json, {}), sido=sess.sido, sigungu=sess.sigungu) for p in updated_plans]
+    views = [plan_view(p, loads_json(sess.budget_json, {}), sido=sess.sido, sigungu=sess.sigungu, age=sess.age) for p in updated_plans]
     active = views[payload.active_plan_index]
     return {
         "session_id": sess.id,

@@ -533,11 +533,38 @@ def test_local_programs_grounding_and_lean_fields():
         "서울특별시",
         "강북구",
         {"candidate_id": "act_culture", "title": "무장애 문화·나들이 체험", "source_type": "activity"},
+        age=30,
     )
     assert len(seoul_progs) >= 1
     assert set(seoul_progs[0]) == {"title", "org", "place", "schedule", "fee", "status", "apply_url"}
     assert seoul_progs[0]["apply_url"].startswith("https://yeyak.seoul.go.kr/")
     assert "강북구" in seoul_progs[0]["place"]
+    assert all("어린이" not in p["title"] and "유아" not in p["org"] for p in seoul_progs)
+
+    # Transit programs must exclude billing surcharges ("추가결재"/"추가요금")
+    move_progs = match_local_programs(
+        "서울특별시",
+        "강북구",
+        {"candidate_id": "act_move", "title": "외출·활동 이동 지원", "source_type": "activity"},
+        age=30,
+    )
+    assert len(move_progs) >= 2
+    assert all("추가결재" not in p["title"] and "추가요금" not in p["org"] for p in move_progs)
+    assert all("장애인버스" in p["title"] for p in move_progs)
+
+    # Must not force unrelated astronomy/plant classes onto certificate/coffee activities
+    assert match_local_programs(
+        "서울특별시",
+        "강북구",
+        {"candidate_id": "act_cert", "title": "자격증 준비 수업", "source_type": "activity"},
+        age=30,
+    ) == []
+    assert match_local_programs(
+        "서울특별시",
+        "강북구",
+        {"candidate_id": "act_coffee", "title": "커피 소모임", "source_type": "activity"},
+        age=30,
+    ) == []
 
     # Must never fabricate programs for regions without real program data
     jeju_progs = match_local_programs(

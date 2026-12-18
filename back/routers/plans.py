@@ -131,7 +131,7 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
         )
     idx = min(sess.active_plan_index, len(plans) - 1)
     budget = loads_json(sess.budget_json, {})
-    plan = plan_view(plans[idx], budget, sido=sess.sido, sigungu=sess.sigungu)
+    plan = plan_view(plans[idx], budget, sido=sess.sido, sigungu=sess.sigungu, age=sess.age)
     onto = loads_json(sess.ontology_context_json, {})
     checklist = checklist_for_display(loads_json(sess.policy_checklist_json, []))
     citations = [citation_for_display(c) for c in loads_json(sess.policy_citations_json, [])]
@@ -224,7 +224,7 @@ def _attach_programs_to_report(report: dict[str, Any], sess: PlanSession, active
     }
     for it in (report.get("user_plan") or {}).get("items") or []:
         raw_it = by_title.get(it.get("title"), it)
-        it["local_programs"] = match_local_programs(sess.sido, sess.sigungu, raw_it)
+        it["local_programs"] = match_local_programs(sess.sido, sess.sigungu, raw_it, age=sess.age)
 
 
 @router.get("/{session_id}/counselor-report", dependencies=[Depends(require_session_access)])
@@ -257,7 +257,7 @@ async def create_counselor_share(session_id: str, db: AsyncSession = Depends(get
     report = dict(out.get("counselor_report") or {})
     idx = min(sess.active_plan_index, len(plans) - 1)
     budget = loads_json(sess.budget_json, {})
-    active_view = plan_view(plans[idx], budget, sido=sess.sido, sigungu=sess.sigungu)
+    active_view = plan_view(plans[idx], budget, sido=sess.sido, sigungu=sess.sigungu, age=sess.age)
     _attach_programs_to_report(report, sess, plans[idx])
     share_code = base64.b32encode(secrets.token_bytes(10)).decode("ascii")
     while await db.get(SharedPlan, share_code) is not None:

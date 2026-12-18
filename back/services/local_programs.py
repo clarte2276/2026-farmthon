@@ -1,4 +1,4 @@
-"""Real regional program lookup from data/local_programs.jsonl (strictly grounded, no fabrication)."""
+"""Real regional program lookup from data/local_programs.jsonl (strict topical matching, no fabrication)."""
 
 from __future__ import annotations
 
@@ -11,20 +11,24 @@ from agent.config import resolve_project_path
 
 _PROGRAMS: list[dict[str, Any]] | None = None
 
-_ACTIVITY_RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "act_badminton": (("체육시설",), ("배드민턴", "배드민턴장")),
-    "act_move": (("진료복지",), ("장애인버스", "버스", "셔틀", "이동")),
-    "act_sport": (("체육시설", "진료복지"), ("배드민턴", "수영", "체육", "건강", "운동", "산림여가")),
-    "act_culture": (("문화체험",), ("전시", "관람", "공원탐방", "문화행사", "산림여가", "문화", "체험")),
-    "act_art": (("문화체험", "교육강좌"), ("공예", "만들기", "전시", "미술", "사진", "음악", "창작", "취미")),
-    "act_cook": (("교육강좌", "문화체험"), ("요리", "케이크", "베이킹", "쿠킹", "음식")),
-    "act_cert": (("교육강좌",), ("교육", "특강", "아카데미", "세미나", "자격", "청년")),
-    "act_pc": (("교육강좌",), ("스마트", "디지털", "컴퓨터", "과학", "교육", "LAB")),
-    "act_practice": (("교육강좌",), ("청년", "직무", "실습", "취업", "교육")),
-    "act_interview": (("교육강좌",), ("청년", "취업", "면접", "교육")),
-    "act_live": (("교육강좌", "문화체험"), ("도시농업", "클리닉", "생활", "정원", "교육", "청년")),
-    "act_friend": (("문화체험", "교육강좌"), ("원데이", "체험", "클리닉", "탐방", "문화행사", "소모임")),
-    "act_coffee": (("문화체험", "교육강좌"), ("원데이", "티톡", "카페", "커피", "체험", "취미")),
+_KIDS_ONLY = re.compile(r"어린이|초등|유아|영유아|미취학|키즈|주니어|겨울방학")
+_ADULT_OK = re.compile(r"성인|전연령|일반|제한없음|청년|장애인")
+
+# Strict topical keywords required for each activity (never match on broad category alone)
+_ACTIVITY_TOPICS: dict[str, tuple[str, ...]] = {
+    "act_badminton": ("배드민턴",),
+    "act_move": ("장애인버스", "휠체어"),
+    "act_sport": ("배드민턴", "수영", "체육", "건강검진", "운동", "암벽", "농구", "탁구", "요가", "필라테스"),
+    "act_culture": ("문화관광", "문화행사", "전시해설", "박물관", "미술관", "공연", "산림여가", "공원탐방", "정원"),
+    "act_art": ("공예", "수채", "미술", "그림", "도예", "목공", "사진", "음악", "악기", "자개", "창작"),
+    "act_cook": ("요리", "케이크", "베이킹", "쿠킹", "제과", "제빵", "다과"),
+    "act_cert": ("자격증", "자격", "기능사", "기사", "바리스타"),
+    "act_pc": ("디지털", "컴퓨터", "코딩", "인공지능", "로봇", "스마트폰"),
+    "act_practice": ("직무", "실습", "바리스타", "카페"),
+    "act_interview": ("취업", "면접", "진로", "취업전략"),
+    "act_live": ("자립", "경제", "금융", "돈 관리", "소나무학교"),
+    "act_friend": ("동호회", "소모임", "티톡", "소나무학교", "원데이"),
+    "act_coffee": ("커피", "바리스타", "카페"),
 }
 
 
@@ -59,13 +63,24 @@ def _public_program(prog: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _dedupe_key(prog: dict[str, Any]) -> tuple[str, str]:
+    """Group numbered courts/buses (e.g. 솔라티14호/솔라티13호 or 코트1/코트2) so users see diverse venues."""
+    title = prog.get("title") or ""
+    if "장애인버스" in title:
+        kind = "시티투어" if "시티투어" in title else ("소형" if "소형" in title else "대형")
+        return ("장애인버스", kind)
+    org = re.sub(r"\d+\s*호(?:차)?|\d+\s*번\s*코트|\d+", "", prog.get("org") or "").strip()
+    return (prog.get("sigungu") or "", org or title)
+
+
 def match_local_programs(
     sido: str,
     sigungu: str,
     item: dict[str, Any],
     limit: int = 3,
+    age: int | None = None,
 ) -> list[dict[str, str]]:
-    """Return real, applicable regional programs for an activity item. Never fabricates."""
+    """Return real, topically relevant regional programs for an activity item. Never fabricates."""
     if item.get("source_type") != "activity":
         return []
     sido_clean = (sido or "").strip()
@@ -79,32 +94,44 @@ def match_local_programs(
 
     cid = str(item.get("candidate_id") or item.get("id") or "")
     title = str(item.get("title") or "")
-    cats, terms = _ACTIVITY_RULES.get(cid, ((), ()))
-    if not cats and not terms:
-        # Custom user-added activity: match strictly by meaningful keywords in its title.
-        tokens = [t for t in re.findall(r"[A-Za-z0-9가-힣]{2,}", title) if t not in {"수업", "활동", "체험", "준비", "지원"}]
+    terms = _ACTIVITY_TOPICS.get(cid)
+    if terms is None:
+        # Custom user-added activity: require direct match on meaningful title keywords.
+        tokens = [
+            t
+            for t in re.findall(r"[A-Za-z0-9가-힣]{2,}", title)
+            if t not in {"수업", "활동", "체험", "준비", "지원", "교육", "연습", "모임", "프로그램"}
+        ]
         if not tokens:
             return []
         terms = tuple(tokens)
 
+    is_adult = age is None or age >= 18
     scored: list[tuple[int, dict[str, Any]]] = []
     for prog in regional:
-        hay = f"{prog.get('title', '')} {prog.get('category', '')} {prog.get('subcategory', '')}"
-        relevance = 0
-        if cats and prog.get("category") in cats:
-            relevance += 2
+        p_title = prog.get("title", "")
+        p_sub = prog.get("subcategory", "")
+        p_org = prog.get("org", "")
+        if is_adult and _KIDS_ONLY.search(f"{p_title} {p_org}") and not _ADULT_OK.search(p_title):
+            continue
+        hay = f"{p_title} {p_sub}"
         term_hits = sum(1 for t in terms if t in hay)
-        relevance += term_hits * 3
-        # For strict activities (badminton, transit, cooking, custom), require direct term match.
-        if cid in {"act_badminton", "act_move", "act_cook"} or not cats:
-            if term_hits == 0:
-                continue
-        if relevance <= 0:
+        if term_hits == 0:
             continue
 
         locality = 10 if (sigungu_clean and prog.get("sigungu") == sigungu_clean) else 0
         status_bonus = 2 if prog.get("status") == "접수중" else 0
-        scored.append((locality + relevance + status_bonus, prog))
+        scored.append((locality + term_hits * 4 + status_bonus, prog))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [_public_program(p) for _, p in scored[:limit]]
+    results: list[dict[str, str]] = []
+    seen_venues: set[tuple[str, str]] = set()
+    for _, prog in scored:
+        key = _dedupe_key(prog)
+        if key in seen_venues:
+            continue
+        seen_venues.add(key)
+        results.append(_public_program(prog))
+        if len(results) >= limit:
+            break
+    return results
