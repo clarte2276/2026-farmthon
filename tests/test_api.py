@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from back.config import settings
 from back.database import AsyncSessionLocal, purge_expired_data
 from back.main import app
-from back.models.session import PlanSession, SharedPlan
+from back.models.session import ChatMessage, PlanSession, SharedPlan
 from back.services.voucher_calc import get_eligible_vouchers
 
 
@@ -120,6 +120,7 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     assert "text/event-stream" in v_sse.headers["content-type"]
     assert "event: token" in v_sse.text
     assert "event: state" in v_sse.text
+    assert '"response_source": "local_rules"' in v_sse.text
     assert "event: done" in v_sse.text
 
     # 5. Step 03: Recommend candidates via SSE
@@ -298,6 +299,22 @@ async def test_ineligible_vouchers_excluded_and_multiturn_no_message_duplication
     restored = (await client.get("/api/v1/sessions/current")).json()
     assert restored["session_id"] == sid
     assert [msg["role"] for msg in restored["chat_messages"]] == ["assistant", "user", "assistant", "user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_chat_history_rolls_without_blocking_new_turns(client: AsyncClient):
+    sid = (await client.post("/api/v1/sessions")).json()["session_id"]
+    async with AsyncSessionLocal.begin() as db:
+        db.add_all([
+            ChatMessage(session_id=sid, step="vision", role=role, content=f"old-{turn}-{role}")
+            for turn in range(100) for role in ("user", "assistant")
+        ])
+    res = await client.post(f"/api/v1/agent/{sid}/vision/chat", json={"message": "새 예시 대화를 이어 가요."})
+    assert res.status_code == 200
+    saved = (await client.get(f"/api/v1/sessions/{sid}")).json()["chat_messages"]
+    assert len(saved) == 201
+    assert saved[1]["content"] == "old-1-user"
+    assert saved[-2]["content"] == "새 예시 대화를 이어 가요."
 
 
 @pytest.mark.asyncio

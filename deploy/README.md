@@ -4,6 +4,8 @@
 
 ## 접속
 
+공개 HTTPS 시연은 아이디·비밀번호 없이 주소만 열면 됩니다. 작성 중인 계획은 브라우저 세션 쿠키로 보호되며, 읽기 전용 공유 링크는 받은 사람이 볼 수 있습니다.
+
 기존 SSH 명령에 `-N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080`을 추가하고, 같은 PC에서 <http://localhost:8080>을 엽니다. GCE IAP로 접속하는 경우:
 
 ```sh
@@ -32,14 +34,22 @@ gcloud compute ssh USER@VM --project=PROJECT --zone=ZONE --tunnel-through-iap --
 4. `planable.service` → `/etc/systemd/system/planable.service`, `nginx-limits.conf` → `/etc/nginx/conf.d/planable-limits.conf`, `nginx-app.conf` → `/etc/nginx/snippets/planable-app.conf`, `nginx-ssh.conf` → `/etc/nginx/sites-available/planable`로 설치합니다. `sites-enabled/planable` 심볼릭 링크를 활성화하고 새로 설치한 Nginx의 초기 `default` 사이트는 끕니다. 기존 서비스가 있다면 해당 설정이나 포트를 덮어쓰지 마세요.
 5. `sudo nginx -t`, `sudo systemctl daemon-reload`, `sudo systemctl enable --now planable nginx`를 실행합니다. 파일을 갱신했다면 `sudo systemctl restart planable` 및 `sudo systemctl reload nginx`를 실행합니다. `curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/health`와 `curl -fsS http://localhost:8080/`로 확인합니다. 헬스체크와 디버그 문서는 프록시 외부에서 제공하지 않습니다.
 
-서비스는 비특권 사용자로 한 프로세스만 실행합니다. 시연 서버는 `PLANABLE_LOCAL_AGENT_ONLY=true`와 systemd 네트워크 제한을 함께 적용하므로 실수로 키를 넣어도 외부 LLM·추적을 사용하지 않습니다. 키가 필요한 별도 환경의 설정은 `/etc/planable/backend.env`(root `0600`)에만 보관합니다. 시연 서버에서 외부 LLM을 쓰려면 키 입력과 별개로 외부 전송 정책과 통신 허용 범위를 검토해야 합니다. SQLite는 `/var/lib/planable`의 비공개 상태 디렉터리에 있고, 앱 데이터는 작성 시작부터 최대 30일 보관합니다. 만료된 데이터는 시작 시와 매 시간 정리합니다. 백업을 도입한다면 접근권한·암호화·보관 기간을 별도로 정해야 합니다.
+서비스는 비특권 사용자로 한 프로세스만 실행하며, 기본 `PLANABLE_LOCAL_AGENT_ONLY=true`는 키가 있어도 외부 모델을 호출하지 않습니다. 키가 필요한 운영 설정은 `/etc/planable/backend.env`(root `0600`)에만 보관합니다. SQLite는 `/var/lib/planable`의 비공개 상태 디렉터리에 있고, 앱 데이터는 작성 시작부터 최대 30일 보관합니다. 만료된 데이터는 시작 시와 매 시간 정리합니다. 백업을 도입한다면 접근권한·암호화·보관 기간을 별도로 정해야 합니다.
+
+### 공개 시연에서 OpenRouter를 켤 때
+
+- 방문자 누구나 모델을 호출할 수 있으므로 API 비용이 발생할 수 있습니다. 대화와 계획 데이터 중 필요한 일부가 외부 모델에 전송되므로 실제 개인정보 대신 예시를 사용합니다.
+- `nginx-openrouter.conf`를 `/etc/nginx/conf.d/planable-openrouter.conf`에 설치합니다. FastAPI의 외부 네트워크 제한은 그대로 유지합니다. 로컬 `127.0.0.1:8091` 릴레이는 고정된 OpenRouter 채팅 엔드포인트에만 인증서 검증을 거쳐 전송합니다. `8091`을 방화벽에 추가하지 않습니다.
+- `/etc/planable/backend.env`에서 `PLANABLE_LOCAL_AGENT_ONLY=false`, `OPENROUTER_BASE_URL=http://127.0.0.1:8091/api/v1`, `OPENROUTER_MODEL=openai/gpt-6.2-sol`, `OPENROUTER_REASONING_MODEL=openai/gpt-6.2-sol`, 실제 `OPENROUTER_API_KEY`, `OPENROUTER_REQUIRE_ZDR=true`를 설정합니다. LangSmith 추적은 끈 상태로 유지하세요.
+- 해커톤 배포는 `AGENT_RATE_LIMIT_PER_MIN=0`이며 `OPENROUTER_DAILY_CALL_LIMIT`과 `OPENROUTER_QUOTA_PATH`를 설정하지 않아 서버의 분당·일일 호출 횟수 제한이 없습니다. OpenRouter 계정과 공급자 한도는 따로 적용됩니다. 요청 크기·동시 연결 등의 서버 보호는 유지합니다.
+- `nginx -t` 및 서비스 재시작 후 예시 대화의 `OpenRouter 모델 사용` 표시를 확인합니다. 모델 호출이 실패하면 `로컬 규칙 사용`으로 표시됩니다.
 
 ## 공개 HTTPS로 전환할 때
 
 ### GCP 콘솔 (관리자)
 
 1. **Compute Engine → VM 인스턴스 → 대상 VM → 수정(Edit)** 에서 다른 네트워크 태그는 유지하고 `planable-web` 태그를 추가해 저장합니다. 해당 태그를 다른 VM에는 추가하지 않습니다.
-2. [Firewall policies](https://console.cloud.google.com/net-security/firewall-manager/firewall-policies/list) → **Create firewall rule**에서 대상 VM의 VPC를 선택합니다. `allow-planable-web`, **Ingress / Allow**, 우선순위 `1000`, **Specified target tags** `planable-web`, **IPv4 ranges** `0.0.0.0/0`, **Specified protocols and ports** `tcp:80,443`으로 생성합니다. `8000`·`8080`과 기타 포트는 열지 않습니다. `0.0.0.0/0`으로 HTTPS를 허용하면 팀원 외에도 누구나 시연 페이지에 접근할 수 있습니다. 팀에 고정 공인 IP가 있다면 80은 인증 검증용으로 별도 허용하고 443은 팀 IP 대역으로 제한할 수 있습니다.
+2. [Firewall policies](https://console.cloud.google.com/net-security/firewall-manager/firewall-policies/list) → **Create firewall rule**에서 대상 VM의 VPC를 선택합니다. `allow-planable-web`, **Ingress / Allow**, 우선순위 `1000`, **Specified target tags** `planable-web`, **IPv4 ranges** `0.0.0.0/0`, **Specified protocols and ports** `tcp:80,443`으로 생성합니다. `8000`·`8080`·`8091`과 기타 내부 포트는 열지 않습니다. `0.0.0.0/0`은 HTTPS 연결을 누구에게나 허용합니다. 팀에 고정 공인 IP가 있다면 80은 인증 검증용으로 별도 허용하고 443은 팀 IP 대역으로 제한할 수 있습니다.
 
 ### 발급·갱신 (VM)
 

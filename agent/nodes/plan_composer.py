@@ -130,9 +130,9 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
 
     if has_valid_openrouter_key() and selected and retry < 2:
         try:
-            llm = get_openrouter_llm(temperature=0.2, streaming=False, reasoning=True).with_structured_output(
-                ComposedPlansOutput
-            )
+            llm = get_openrouter_llm(
+                temperature=0.2, streaming=False, reasoning=True, max_output_tokens=3072,
+            ).with_structured_output(ComposedPlansOutput)
             prompt_payload = {
                 "target_budget": target_budget,
                 "retry_attempt": retry,
@@ -183,6 +183,7 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("OpenRouter plan_composer fallback (%s)", type(exc).__name__)
 
+    source = "openrouter"
     if (
         len(plans) != 3
         or {p["strategy"] for p in plans} != {"balanced", "focused", "light"}
@@ -190,11 +191,13 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
         or (retry > 0 and any(p["total_cost"] > target_budget for p in plans))
     ):
         plans = _deterministic_compose(selected, target_budget)
+        source = "local_rules"
 
     return {
         "plans": plans,
         "active_plan_index": 0,
         "assistant_reply": "희망 예산에 맞춰 균형형·핵심중심형·가볍게 시작하기(60%) 3가지 조합을 만들었어요.",
+        "response_source": source,
     }
 
 

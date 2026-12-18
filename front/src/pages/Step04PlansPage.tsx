@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Info, RefreshCw, Sparkles } from "lucide-react";
 import { formatWon } from "../api/client";
-import { composePlans, getSession } from "../api/planable";
+import { composePlans, getSession, type AgentResponseSource } from "../api/planable";
+import { AgentReplySource } from "../components/common/AgentReplySource";
 import { DonutBudgetChart } from "../components/common/DonutBudgetChart";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
 import { OntologyBadge } from "../components/common/OntologyBadge";
@@ -23,6 +24,7 @@ export const Step04PlansPage: React.FC = () => {
 
   const inFlight = useRef(false);
   const [loading, setLoading] = useState(false);
+  const [source, setSource] = useState<AgentResponseSource>();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [steps, setSteps] = useState<ProgressStepItem[]>([
     { step: 1, label: "고른 활동 정리하기", status: "active" },
@@ -47,6 +49,7 @@ export const Step04PlansPage: React.FC = () => {
 
     inFlight.current = true;
     setLoading(true);
+    setSource(undefined);
     setErrorMsg(null);
     setSteps([
       { step: 1, label: "고른 활동 정리하기", status: "done" },
@@ -55,7 +58,8 @@ export const Step04PlansPage: React.FC = () => {
     ]);
 
     try {
-      await composePlans(session.session_id, ids);
+      const composed = await composePlans(session.session_id, ids);
+      setSource(composed.response_source);
       setSteps([
         { step: 1, label: "고른 활동 정리하기", status: "done" },
         { step: 2, label: "예산에 맞게 횟수 나누기", status: "done" },
@@ -128,6 +132,7 @@ export const Step04PlansPage: React.FC = () => {
         onBack={loading ? undefined : () => setStep("3")}
       />
 
+      <AgentReplySource source={source} />
       {loading ? (
         <LoadingSteps
           title="3가지 조합을 만들고 있어요"

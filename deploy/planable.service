@@ -1,6 +1,6 @@
 [Unit]
 Description=Planable FastAPI backend (private)
-After=network.target
+After=network.target nginx.service
 
 [Service]
 Type=exec

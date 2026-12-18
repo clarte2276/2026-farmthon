@@ -8,6 +8,7 @@ import pytest
 
 from agent.config import build_runnable_config, get_openrouter_api_key, has_valid_openrouter_key, is_langsmith_enabled
 from agent.graph import build_planable_graph, get_graph_mermaid
+from agent.llm_quota import OpenRouterQuotaExceeded, reserve_openrouter_call
 from agent.nodes.candidate_recommender import candidate_recommender_node, ontology_enricher_node
 from agent.nodes.plan_composer import plan_composer_node
 from agent.nodes.plan_modifier import plan_modifier_node
@@ -25,6 +26,26 @@ def test_local_agent_guard_does_not_use_supplied_external_credentials(monkeypatc
     assert not is_langsmith_enabled()
     with pytest.raises(RuntimeError):
         get_openrouter_api_key()
+
+
+def test_openrouter_quota_is_shared_and_exhausted_persistently(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_DAILY_CALL_LIMIT", "2")
+    monkeypatch.setenv("OPENROUTER_QUOTA_PATH", str(tmp_path / "quota.sqlite3"))
+    reserve_openrouter_call()
+    reserve_openrouter_call()
+    with pytest.raises(OpenRouterQuotaExceeded):
+        reserve_openrouter_call()
+    with pytest.raises(OpenRouterQuotaExceeded):
+        reserve_openrouter_call()
+
+
+def test_session_request_rate_can_be_disabled(monkeypatch):
+    from back.config import settings
+    from back.services.agent_runner import check_rate_limit
+
+    monkeypatch.setattr(settings, "agent_rate_limit_per_min", 0)
+    for _ in range(70):
+        check_rate_limit("unlimited-demo-session")
 
 
 def test_ontology_store_loads_real_data():

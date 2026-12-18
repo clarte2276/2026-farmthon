@@ -6,7 +6,7 @@ from pathlib import Path
 from secrets import token_hex
 from typing import ClassVar, Literal
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     cors_origins: str = ""
     allowed_hosts: str = "localhost,127.0.0.1"
     session_signing_key: SecretStr = SecretStr("")
-    agent_rate_limit_per_min: ClassVar[int] = 20
+    agent_rate_limit_per_min: int = Field(default=20, ge=0)
     session_ttl_seconds: ClassVar[int] = 30 * 24 * 60 * 60
 
     @model_validator(mode="after")

@@ -48,9 +48,11 @@ def _generate_share_code() -> str:
     return base64.b32encode(secrets.token_bytes(10)).decode("ascii")
 
 
-def _require_chat_space(sess: PlanSession) -> None:
-    if len(sess.messages) >= 201:
-        raise HTTPException(409, detail={"error_code": "CHAT_LIMIT", "message": "이 계획에서 대화를 더 저장할 수 없어요."})
+def _retain_recent_chat(sess: PlanSession) -> None:
+    # Preserve the initial greeting, then keep a rolling history instead of blocking new turns.
+    excess = len(sess.messages) + 2 - 201
+    if excess > 0:
+        del sess.messages[1 : 1 + excess]
 
 
 def _save_recommendation(sess: PlanSession, out: dict[str, Any]) -> None:
@@ -76,7 +78,6 @@ async def vision_chat(
 ):
     sess = await get_session_or_404(db, session_id)
     check_rate_limit(session_id)
-    _require_chat_space(sess)
 
     out = await run_agent_stage(
         sess,
@@ -85,10 +86,12 @@ async def vision_chat(
         extra={"user_message": payload.message},
     )
     reply = out.get("assistant_reply") or "이야기를 들려주셔서 고마워요!"
+    source = out.get("response_source", "local_rules")
     summary = out.get("vision_summary") or {}
     turn_count = int(out.get("vision_turn_count") or summary.get("turn_count") or 1)
     ready = bool(summary.get("ready_for_candidates", turn_count >= 3))
 
+    _retain_recent_chat(sess)
     db.add_all([
         ChatMessage(session_id=sess.id, step="vision", role="user", content=payload.message),
         ChatMessage(
@@ -96,7 +99,7 @@ async def vision_chat(
             step="vision",
             role="assistant",
             content=reply,
-            metadata_json=json.dumps({"turn_count": turn_count}, ensure_ascii=False),
+            metadata_json=json.dumps({"turn_count": turn_count, "response_source": source}, ensure_ascii=False),
         ),
     ])
     sess.vision_summary_json = json.dumps(summary, ensure_ascii=False)
@@ -108,6 +111,7 @@ async def vision_chat(
     response_payload = {
         "session_id": sess.id,
         "reply": reply,
+        "response_source": source,
         "turn_count": turn_count,
         "vision_summary": summary,
         "ready_for_candidates": ready,
@@ -152,6 +156,7 @@ async def recommend_candidates(
             "candidates": candidates,
             "policy_citations": out.get("policy_citations") or [],
             "assistant_reply": out.get("assistant_reply", ""),
+            "response_source": out.get("response_source", "local_rules"),
         }
 
     async def event_gen():
@@ -182,6 +187,7 @@ async def recommend_candidates(
                         "candidates": candidates,
                         "policy_citations": citations,
                         "assistant_reply": out.get("assistant_reply", ""),
+                        "response_source": out.get("response_source", "local_rules"),
                     },
                 )
                 yield sse_event("done", {"ok": True})
@@ -232,6 +238,7 @@ async def compose_plans(
         "budget_valid": bool(out.get("budget_valid", True)),
         "budget_overflow_amount": int(out.get("budget_overflow_amount") or 0),
         "assistant_reply": out.get("assistant_reply", ""),
+        "response_source": out.get("response_source", "local_rules"),
     }
 
 
@@ -253,7 +260,6 @@ async def modify_plan(
     if payload.current_counts is not None and len(payload.current_counts) != len(plans[payload.active_plan_index]["items"]):
         raise HTTPException(400, detail={"error_code": "COUNT_MISMATCH", "message": "항목 횟수 개수가 일치하지 않습니다."})
 
-    _require_chat_space(sess)
     clear_confirmation(sess)
     out = await run_agent_stage(
         sess,
@@ -267,6 +273,7 @@ async def modify_plan(
     updated_plans = out.get("plans") or plans
     reply = out.get("assistant_reply", "요청을 반영해 횟수를 조정했어요.")
 
+    _retain_recent_chat(sess)
     sess.messages.extend([
         ChatMessage(step="simulation", role="user", content=payload.request),
         ChatMessage(step="simulation", role="assistant", content=reply),
@@ -287,6 +294,7 @@ async def modify_plan(
         "budget_overflow_amount": int(out.get("budget_overflow_amount") or 0),
         "warnings": out.get("warnings") or [],
         "assistant_reply": reply,
+        "response_source": out.get("response_source", "local_rules"),
         "session": serialize_session(sess).model_dump(),
     }
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, Minus, Plus, Sparkles } from "lucide-react";
 import { formatWon } from "../api/client";
-import { finalizePlan, modifyPlan } from "../api/planable";
+import { finalizePlan, modifyPlan, type AgentResponseSource } from "../api/planable";
+import { AgentReplySource } from "../components/common/AgentReplySource";
 import { ConfirmModal } from "../components/common/ConfirmModal";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
@@ -28,7 +29,7 @@ export const Step05SimulatePage: React.FC = () => {
 
   const [aiRequest, setAiRequest] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiReply, setAiReply] = useState<string | null>(null);
+  const [aiReply, setAiReply] = useState<{ text: string; source?: AgentResponseSource } | null>(null);
   const [highlighted, setHighlighted] = useState<number[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
@@ -74,7 +75,7 @@ export const Step05SimulatePage: React.FC = () => {
     try {
       const res = await modifyPlan(session.session_id, activePlanIndex, aiRequest.trim(), counts);
       setSession(res.session);
-      setAiReply(res.assistant_reply);
+      setAiReply({ text: res.assistant_reply, source: res.response_source });
       setHighlighted(res.plan.last_changed_indices || []);
       setAiRequest("");
       window.setTimeout(() => setHighlighted([]), 3000);
@@ -296,9 +297,10 @@ export const Step05SimulatePage: React.FC = () => {
           </button>
         </form>
         {aiReply && (
-          <p className="mt-2.5 text-xs text-trust bg-mint border border-trust/25 rounded-xl px-3 py-2 font-semibold">
-            🤖 {aiReply}
-          </p>
+          <div className="mt-2.5 text-xs text-trust bg-mint border border-trust/25 rounded-xl px-3 py-2 font-semibold">
+            <p>🤖 {aiReply.text}</p>
+            <AgentReplySource source={aiReply.source} />
+          </div>
         )}
       </section>
 

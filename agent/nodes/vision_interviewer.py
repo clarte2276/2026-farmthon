@@ -52,26 +52,15 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
     goals: List[str] = list(summary.get("goals") or [])
     needs: List[str] = list(summary.get("needs") or [])
 
-    profile = state.get("profile") or {}
-    onto_ctx = state.get("ontology_context") or {}
-
     reply = ""
+    source = "local_rules"
     ready = turn >= 3
 
     if has_valid_openrouter_key():
         try:
-            llm = get_openrouter_llm(temperature=0.4, streaming=False).with_structured_output(VisionTurnOutput)
-            context_note = json.dumps(
-                {
-                    "turn": turn,
-                    "region": profile.get("sigungu") or profile.get("sido", ""),
-                    "is_pilot_2026": onto_ctx.get("is_pilot_2026_r1", False),
-                    "disability": profile.get("primary_disability", ""),
-                    "is_coverage_gap_r7": bool(onto_ctx.get("coverage_gap_disabilities")),
-                    "existing_keywords": keywords,
-                },
-                ensure_ascii=False,
-            )
+            llm = get_openrouter_llm(temperature=0.4, streaming=False, max_output_tokens=768).with_structured_output(VisionTurnOutput)
+            # The interview needs the chat, not the structured eligibility profile.
+            context_note = json.dumps({"turn": turn, "existing_keywords": keywords}, ensure_ascii=False)
             history_msgs: List[Any] = [
                 SystemMessage(content=f"{VISION_INTERVIEWER_SYSTEM_PROMPT}\n\n[이용자 맥락]\n{context_note}")
             ]
@@ -107,7 +96,9 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("OpenRouter vision_interviewer fallback (%s)", type(exc).__name__)
 
-    if not reply:
+    if reply:
+        source = "openrouter"
+    else:
         idx = min(turn - 1, len(FALLBACK_FOLLOWUPS) - 1)
         reply = FALLBACK_FOLLOWUPS[idx]
         if user_text and len(goals) < 3:
@@ -135,4 +126,5 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
         "vision_turn_count": turn,
         "vision_summary": new_summary,
         "assistant_reply": reply,
+        "response_source": source,
     }

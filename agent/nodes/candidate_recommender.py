@@ -261,15 +261,11 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
     if has_valid_openrouter_key() and grounded:
         try:
             store = get_ontology_store()
-            llm = get_openrouter_llm(temperature=0.2, streaming=False).with_structured_output(CandidateListOutput)
+            llm = get_openrouter_llm(temperature=0.2, streaming=False, max_output_tokens=4096).with_structured_output(CandidateListOutput)
             payload = {
                 "ontology_schema": store.schema_summary(),
                 "vision_summary": state.get("vision_summary") or {},
-                "profile": {
-                    "disability": (state.get("profile") or {}).get("primary_disability"),
-                    "income_bracket": (state.get("profile") or {}).get("income_bracket"),
-                    "sigungu": (state.get("profile") or {}).get("sigungu"),
-                },
+                # The grounded pool already reflects the local eligibility checks.
                 "grounded_pool": grounded,
             }
             out: CandidateListOutput | None = llm.invoke([
@@ -298,6 +294,7 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
                 return {
                     "candidates": verified[:9],
                     "assistant_reply": f"이야기와 온톨로지 근거를 바탕으로 맞춤 후보 {len(verified[:9])}개를 정리했어요.",
+                    "response_source": "openrouter",
                 }
         except Exception as exc:
             logger.warning("OpenRouter candidate_recommender fallback (%s)", type(exc).__name__)
@@ -305,4 +302,5 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
     return {
         "candidates": grounded,
         "assistant_reply": f"이야기와 온톨로지·정책 근거를 바탕으로 맞춤 후보 {len(grounded)}개를 정리했어요.",
+        "response_source": "local_rules",
     }

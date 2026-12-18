@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Send, Sparkles, Volume2 } from "lucide-react";
 import { formatWon } from "../api/client";
-import { getSession, streamVisionChat, type ChatMessageItem } from "../api/planable";
+import { getSession, streamVisionChat, type AgentResponseSource, type ChatMessageItem } from "../api/planable";
+import { AgentReplySource } from "../components/common/AgentReplySource";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { useSpeechTTS } from "../hooks/useSpeechTTS";
@@ -50,12 +51,14 @@ export const Step02VisionChatPage: React.FC = () => {
     setMessages((prev) => [...prev, { step: "vision", role: "user", content: msg }]);
 
     let accumulated = "";
+    let responseSource: AgentResponseSource | undefined;
     try {
       await streamVisionChat(session.session_id, msg, (event, data) => {
         if (event === "token" && data?.token) {
           accumulated += data.token;
           setStreamingReply(accumulated);
         } else if (event === "state" && data) {
+          responseSource = data.response_source;
           setTurnCount((prev) => data.turn_count ?? prev + 1);
           setReady(Boolean(data.ready_for_candidates || (data.turn_count ?? 0) >= 3));
         }
@@ -63,7 +66,10 @@ export const Step02VisionChatPage: React.FC = () => {
 
       setMessages((prev) => [
         ...prev,
-        { step: "vision", role: "assistant", content: accumulated || "이야기를 잘 들었어요!" },
+        {
+          step: "vision", role: "assistant", content: accumulated || "이야기를 잘 들었어요!",
+          metadata: { response_source: responseSource },
+        },
       ]);
 
       const refreshed = await getSession(session.session_id).catch(() => null);
@@ -165,7 +171,7 @@ export const Step02VisionChatPage: React.FC = () => {
         stepCode="02"
         stepLabel="비전 이야기"
         title="어떤 모습을 꿈꾸고 계세요?"
-        subtitle="나눈 이야기를 바탕으로 온톨로지 보조기기·복지서비스·활동 후보를 찾아드려요."
+        subtitle="대화 내용이 외부 AI로 전송될 수 있으므로 예시 이야기만 들려주세요."
         onBack={sending ? undefined : () => setStep("1b")}
       />
 
@@ -197,6 +203,7 @@ export const Step02VisionChatPage: React.FC = () => {
               }`}
             >
               <p className="whitespace-pre-wrap">{m.content}</p>
+              <AgentReplySource source={m.metadata?.response_source} />
               {m.role === "assistant" && (
                 <button
                   type="button"
@@ -210,6 +217,9 @@ export const Step02VisionChatPage: React.FC = () => {
           </div>
         ))}
 
+        {sending && !streamingReply && (
+          <p role="status" className="rounded-xl bg-peach px-3 py-2 text-xs text-muted">답변을 기다리고 있어요…</p>
+        )}
         {streamingReply && (
           <div className="flex justify-start">
             <div className="max-w-[84%] rounded-2xl rounded-bl-sm px-3.5 py-2.5 text-sm leading-relaxed bg-peach text-ink border border-acc/30">

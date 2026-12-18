@@ -70,6 +70,7 @@ class PlanableAgentState(TypedDict, total=False):
 
     # Output
     assistant_reply: str
+    response_source: Literal["openrouter", "local_rules"]
     warnings: List[Dict[str, str]]
 
 

@@ -130,7 +130,7 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
     result: ModifiedPlanOutput | None = None
     if has_valid_openrouter_key() and req:
         try:
-            llm = get_openrouter_llm(temperature=0.1, streaming=False).with_structured_output(ModifiedPlanOutput)
+            llm = get_openrouter_llm(temperature=0.1, streaming=False, max_output_tokens=1024).with_structured_output(ModifiedPlanOutput)
             payload = {
                 "target_budget": target_budget,
                 "request": req,
@@ -153,6 +153,7 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("OpenRouter plan_modifier fallback (%s)", type(exc).__name__)
 
+    source = "openrouter" if result is not None else "local_rules"
     if result is None:
         result = _deterministic_modify(items, base_counts, req, target_budget)
 
@@ -170,4 +171,5 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
         "plans": plans,
         "current_counts": [it["count"] for it in items],
         "assistant_reply": result.explanation,
+        "response_source": source,
     }

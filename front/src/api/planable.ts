@@ -63,11 +63,14 @@ export interface ChecklistItem {
   detail: string;
 }
 
+export type AgentResponseSource = "openrouter" | "local_rules";
+
 export interface ChatMessageItem {
   id?: number;
   step: "vision" | "simulation";
   role: "user" | "assistant";
   content: string;
+  metadata?: { response_source?: AgentResponseSource };
   created_at?: string | null;
 }
 
@@ -163,6 +166,7 @@ export const composePlans = (sessionId: string, selectedCandidateIds: string[]) 
     budget_valid: boolean;
     budget_overflow_amount: number;
     assistant_reply: string;
+    response_source?: AgentResponseSource;
   }>(`/agent/${sessionId}/plans/compose`, {
     method: "POST",
     body: JSON.stringify({ selected_candidate_ids: selectedCandidateIds }),
@@ -184,6 +188,7 @@ export const modifyPlan = (
     budget_overflow_amount: number;
     warnings: WarningItem[];
     assistant_reply: string;
+    response_source?: AgentResponseSource;
   }>(`/agent/${sessionId}/plans/modify`, {
     method: "POST",
     body: JSON.stringify({

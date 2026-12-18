@@ -4,9 +4,11 @@ import { formatWon } from "../api/client";
 import {
   getSession,
   streamRecommendCandidates,
+  type AgentResponseSource,
   type CandidateItem,
   type PolicyCitation,
 } from "../api/planable";
+import { AgentReplySource } from "../components/common/AgentReplySource";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
@@ -33,6 +35,7 @@ export const Step03CandidatesPage: React.FC = () => {
 
   const inFlight = useRef(false);
   const [loading, setLoading] = useState(false);
+  const [source, setSource] = useState<AgentResponseSource>();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | CandidateItem["source_type"]>("all");
   const [citationModal, setCitationModal] = useState<PolicyCitation | null>(null);
@@ -48,6 +51,7 @@ export const Step03CandidatesPage: React.FC = () => {
     if (!session || inFlight.current) return;
     inFlight.current = true;
     setLoading(true);
+    setSource(undefined);
     setErrorMsg(null);
     setProgressSteps([
       { step: 1, label: "이야기 내용 살펴보기", status: "active" },
@@ -64,6 +68,7 @@ export const Step03CandidatesPage: React.FC = () => {
           );
         } else if (event === "result" && Array.isArray(data?.candidates)) {
           received = data.candidates;
+          setSource(data.response_source);
         }
       });
 
@@ -141,6 +146,7 @@ export const Step03CandidatesPage: React.FC = () => {
         onBack={loading ? undefined : () => setStep("2")}
       />
 
+      <AgentReplySource source={source} />
       {loading ? (
         <LoadingSteps
           title="맞춤 후보를 찾고 있어요"

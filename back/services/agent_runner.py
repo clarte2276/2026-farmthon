@@ -15,12 +15,15 @@ from agent.graph import get_planable_graph
 from back.config import settings
 from back.models.session import ChatMessage, PlanSession
 
-# Single-worker, bounded limiter; the reverse proxy also applies IP and global limits.
+# Optional, bounded single-worker limiter. A value of zero disables it.
 _RATE_BUCKETS: OrderedDict[str, Deque[float]] = OrderedDict()
 _MAX_BUCKETS = 4096
 
 
 def check_rate_limit(session_id: str) -> None:
+    limit = settings.agent_rate_limit_per_min
+    if not limit:
+        return
     now = time.monotonic()
     bucket = _RATE_BUCKETS.setdefault(session_id, deque())
     _RATE_BUCKETS.move_to_end(session_id)
@@ -28,7 +31,7 @@ def check_rate_limit(session_id: str) -> None:
         _RATE_BUCKETS.popitem(last=False)
     while bucket and (now - bucket[0]) >= 60.0:
         bucket.popleft()
-    if len(bucket) >= settings.agent_rate_limit_per_min:
+    if len(bucket) >= limit:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={

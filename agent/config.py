@@ -10,6 +10,8 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from openai import OpenAI
 
+from agent.llm_quota import reserve_openrouter_call
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT_DIR / ".env")
 
@@ -68,11 +70,16 @@ def get_openrouter_llm(
     temperature: float = 0.2,
     streaming: bool = True,
     reasoning: bool = False,
+    max_output_tokens: int = 1536,
 ) -> ChatOpenAI:
     """Create a LangChain ChatOpenAI client routed through OpenRouter."""
     api_key = get_openrouter_api_key()
     base_url = os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
     model_id = model or get_openrouter_model(reasoning=reasoning)
+    reserve_openrouter_call()
+    provider: dict[str, bool | str] = {"data_collection": "deny"}
+    if os.getenv("OPENROUTER_REQUIRE_ZDR", "").strip().lower() == "true":
+        provider["zdr"] = True
 
     return ChatOpenAI(
         model=model_id,
@@ -80,6 +87,11 @@ def get_openrouter_llm(
         base_url=base_url,
         temperature=temperature,
         streaming=streaming,
+        timeout=40,
+        max_retries=0,
+        max_tokens=max_output_tokens,
+        use_responses_api=False,
+        extra_body={"provider": provider},
         default_headers={
             "HTTP-Referer": os.getenv("OPENROUTER_SITE_URL", "http://localhost:5173"),
             "X-Title": os.getenv("OPENROUTER_APP_NAME", "Planable-2026-Farmthon"),

@@ -52,10 +52,10 @@ trap '/usr/bin/rm -f -- "$candidate"' EXIT
 /usr/bin/ln -sfnT -- "$https" "$site"
 
 verify_proxy() {
-  local attempt
+  local attempt status
   for attempt in {1..10}; do
-    if /usr/bin/curl --noproxy '*' --fail --silent --max-time 3 \
-      --connect-to "$ip:443:127.0.0.1:443" "https://$ip/api/v1/meta/vouchers" >/dev/null; then
+    if status=$(/usr/bin/curl --noproxy '*' --silent --max-time 3 --output /dev/null --write-out '%{http_code}' \
+      --connect-to "$ip:443:127.0.0.1:443" "https://$ip/api/v1/meta/vouchers") && [[ $status == 200 ]]; then
       return 0
     fi
     /usr/bin/sleep 1
@@ -70,5 +70,5 @@ if ! /usr/sbin/nginx -t || ! /usr/bin/systemctl reload nginx || ! verify_proxy; 
   exit 1
 fi
 
-printf 'Trusted HTTPS and reverse proxy verified locally: https://%s/\n' "$ip"
+printf 'Trusted HTTPS and the reverse proxy verified locally: https://%s/\n' "$ip"
 printf 'Still verify this URL from a network outside the VM.\n'
