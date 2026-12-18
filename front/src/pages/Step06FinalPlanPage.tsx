@@ -110,31 +110,24 @@ export const Step06FinalPlanPage: React.FC = () => {
 
   const userShareUrl = session?.share_code ? `${window.location.origin}/shared/${session.share_code}` : "";
   const counselorShareUrl = counselorShareCode ? `${window.location.origin}/shared/${counselorShareCode}` : "";
-  const currentShareUrl = activeTab === "counselor" ? counselorShareUrl : userShareUrl;
+  // Single unified share link that shows both User Plan & Counselor Report
+  const unifiedShareUrl = counselorShareUrl || userShareUrl;
 
   const handleCopyShare = async () => {
-    if (!currentShareUrl) return;
+    if (!unifiedShareUrl) return;
     try {
-      await navigator.clipboard.writeText(currentShareUrl);
-      showToast(
-        activeTab === "counselor"
-          ? "상담사용 분석 보고서 링크를 복사했어요!"
-          : "모의 이용계획서 링크를 복사했어요!",
-      );
+      await navigator.clipboard.writeText(unifiedShareUrl);
+      showToast("사용자용·상담사용 보고서를 함께 볼 수 있는 링크를 복사했어요!");
       setFallbackCopyUrl(null);
     } catch {
-      setFallbackCopyUrl(currentShareUrl);
+      setFallbackCopyUrl(unifiedShareUrl);
     }
   };
 
   const handleEmailShare = () => {
-    if (!currentShareUrl) return;
-    const subject = encodeURIComponent(
-      activeTab === "counselor"
-        ? "온토리 상담사용 이용계획 분석 보고서"
-        : "온토리 개인예산 모의 이용계획서",
-    );
-    const body = encodeURIComponent(currentShareUrl);
+    if (!unifiedShareUrl) return;
+    const subject = encodeURIComponent("온토리 개인예산 모의 이용계획서 및 상담사용 보고서");
+    const body = encodeURIComponent(unifiedShareUrl);
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
@@ -185,79 +178,51 @@ export const Step06FinalPlanPage: React.FC = () => {
       stepNum={6}
       footer={
         <div className="space-y-2">
-          {activeTab === "user" ? (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => triggerPrint("user")}
-                  className="touch-btn rounded-xl border border-acc/40 bg-peach text-xs font-extrabold text-pri inline-flex items-center justify-center gap-1"
-                >
-                  <Printer className="w-3.5 h-3.5" /> 사용자용 PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExport}
-                  className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
-                >
-                  <FileText className="w-3.5 h-3.5 text-trust" /> 텍스트 저장
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={!userShareUrl}
-                  onClick={handleEmailShare}
-                  className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1 disabled:opacity-40"
-                >
-                  <Mail className="w-3.5 h-3.5 text-pri" /> 이메일 공유
-                </button>
-                <button
-                  type="button"
-                  disabled={!userShareUrl}
-                  onClick={handleCopyShare}
-                  className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1 disabled:opacity-40"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-pri" /> 링크 복사
-                </button>
-              </div>
-              <p className="text-[11px] text-muted">
-                사용자용 공유 링크에는 계획 항목과 금액만 표시돼요.
-              </p>
-            </>
-          ) : (
-            <>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  disabled={!counselorReport}
-                  onClick={() => triggerPrint("counselor")}
-                  className="touch-btn rounded-xl border border-trust/40 bg-mint text-xs font-extrabold text-trust inline-flex items-center justify-center gap-1 disabled:opacity-40"
-                >
-                  <Printer className="w-3.5 h-3.5" /> 상담사용 PDF
-                </button>
-                <button
-                  type="button"
-                  disabled={!counselorShareUrl}
-                  onClick={handleEmailShare}
-                  className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1 disabled:opacity-40"
-                >
-                  <Mail className="w-3.5 h-3.5 text-trust" /> 이메일
-                </button>
-                <button
-                  type="button"
-                  disabled={!counselorShareUrl}
-                  onClick={handleCopyShare}
-                  className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1 disabled:opacity-40"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-trust" /> 링크 복사
-                </button>
-              </div>
-              <p className="text-[11px] text-muted">
-                상담사용 링크를 공유하면 상담원이 웹에서 인적사항·대화 분석·출처 자료를 바로 보고 PDF로 저장할 수 있어요.
-              </p>
-            </>
-          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => triggerPrint("user")}
+              className="touch-btn rounded-xl border border-acc/40 bg-peach text-xs font-extrabold text-pri inline-flex items-center justify-center gap-1"
+            >
+              <Printer className="w-3.5 h-3.5" /> 사용자용 PDF
+            </button>
+            <button
+              type="button"
+              disabled={!counselorReport}
+              onClick={() => triggerPrint("counselor")}
+              className="touch-btn rounded-xl border border-trust/40 bg-mint text-xs font-extrabold text-trust inline-flex items-center justify-center gap-1 disabled:opacity-40"
+            >
+              <Printer className="w-3.5 h-3.5" /> 상담사용 PDF
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              disabled={!unifiedShareUrl}
+              onClick={handleEmailShare}
+              className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1 disabled:opacity-40"
+            >
+              <Mail className="w-3.5 h-3.5 text-pri" /> 이메일
+            </button>
+            <button
+              type="button"
+              disabled={!unifiedShareUrl}
+              onClick={handleCopyShare}
+              className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1 disabled:opacity-40"
+            >
+              <Share2 className="w-3.5 h-3.5 text-pri" /> 링크 공유
+            </button>
+            <button
+              type="button"
+              onClick={handleExport}
+              className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
+            >
+              <FileText className="w-3.5 h-3.5 text-trust" /> 텍스트
+            </button>
+          </div>
+          <p className="text-[11px] text-muted">
+            링크를 공유하면 사용자용 계획서와 상담사용 분석 보고서 2가지를 함께 볼 수 있어요.
+          </p>
 
           <div className="grid grid-cols-2 gap-2">
             <button

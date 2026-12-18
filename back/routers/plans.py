@@ -15,9 +15,10 @@ from agent.ontology_store import get_ontology_store
 from agent.presentation import checklist_for_display, citation_for_display, plain_text
 from agent.tools import get_target_budget
 from back.database import get_db
-from back.models.session import SharedPlan, loads_json
+from back.models.session import PlanSession, SharedPlan, loads_json
 from back.routers.sessions import get_session_or_404
 from back.services.agent_runner import run_agent_stage
+from back.services.local_programs import match_local_programs
 from back.services.plan_view import plan_view
 from back.services.voucher_calc import KST
 from back.session_access import require_session_access, require_session_write_access, session_expires_at
@@ -35,6 +36,17 @@ def _won(n: int) -> str:
     return f"{int(n):,}원"
 
 
+def _clean_programs(programs: Any) -> list[dict[str, str]]:
+    if not isinstance(programs, list):
+        return []
+    keys = ("title", "org", "place", "schedule", "fee", "status", "apply_url")
+    return [
+        {k: str(p[k]) for k in keys if k in p}
+        for p in programs
+        if isinstance(p, dict) and p.get("title") and p.get("apply_url")
+    ]
+
+
 def public_plan_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     # Reapply the allowlist on reads to cover snapshots stored before sharing was restricted.
     def pick(obj: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -47,8 +59,16 @@ def public_plan_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             **pick(plan, "total_cost", "remaining_budget"),
             "name": plain_text(plan.get("name")) or "선택 조합",
             "items": [
-                {**pick(item, "count", "unit_price"), "title": plain_text(item.get("title")),
-                 "unit_label": plain_text(item.get("unit_label")) or "회"}
+                {
+                    **pick(item, "count", "unit_price"),
+                    "title": plain_text(item.get("title")),
+                    "unit_label": plain_text(item.get("unit_label")) or "회",
+                    **(
+                        {"local_programs": _clean_programs(item.get("local_programs"))}
+                        if _clean_programs(item.get("local_programs"))
+                        else {}
+                    ),
+                }
                 for item in plan.get("items", [])
             ],
         } if plan else None,
@@ -80,13 +100,16 @@ async def get_shared_plan(
         counselor_report = dict(snapshot["counselor_report"])
         counselor_report.pop("session_id", None)
         counselor_report["share_code"] = shared.share_code
-        return {
+        payload: dict[str, Any] = {
             "share_code": shared.share_code,
             "report_type": "counselor",
             "created_at": shared.created_at.isoformat() if shared.created_at else None,
             "expires_at": shared.expires_at.isoformat() if shared.expires_at else None,
             "counselor_report": counselor_report,
         }
+        if isinstance(snapshot.get("user_snapshot"), dict):
+            payload["snapshot"] = public_plan_snapshot(snapshot["user_snapshot"])
+        return payload
     return {
         "share_code": shared.share_code,
         "report_type": "user",
@@ -108,7 +131,7 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
         )
     idx = min(sess.active_plan_index, len(plans) - 1)
     budget = loads_json(sess.budget_json, {})
-    plan = plan_view(plans[idx], budget)
+    plan = plan_view(plans[idx], budget, sido=sess.sido, sigungu=sess.sigungu)
     onto = loads_json(sess.ontology_context_json, {})
     checklist = checklist_for_display(loads_json(sess.policy_checklist_json, []))
     citations = [citation_for_display(c) for c in loads_json(sess.policy_citations_json, [])]
@@ -163,6 +186,8 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
         label = "비용 확인 필요" if price is None else _won(price * cnt)
         badges = f" ({', '.join(it.get('ontology_badges') or [])})" if it.get("ontology_badges") else ""
         lines.append(f"- {it.get('title')} {cnt}{it.get('unit_label', '회')}: {label}{badges}")
+        for prog in it.get("local_programs") or []:
+            lines.append(f"  · 신청 가능 프로그램: {prog['title']} ({prog['org']}, {prog['fee']}, {prog['status']}) {prog['apply_url']}")
 
     target_budget = get_target_budget(budget)
     total_limit = int(budget.get("total_limit", target_budget))
@@ -192,6 +217,16 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
     return {"session_id": sess.id, "share_code": sess.share_code, "text": text}
 
 
+def _attach_programs_to_report(report: dict[str, Any], sess: PlanSession, active_plan: dict[str, Any]) -> None:
+    by_title = {
+        plain_text(it.get("title")): it
+        for it in (active_plan.get("items") or [])
+    }
+    for it in (report.get("user_plan") or {}).get("items") or []:
+        raw_it = by_title.get(it.get("title"), it)
+        it["local_programs"] = match_local_programs(sess.sido, sess.sigungu, raw_it)
+
+
 @router.get("/{session_id}/counselor-report", dependencies=[Depends(require_session_access)])
 async def get_counselor_report(session_id: str, db: AsyncSession = Depends(get_db)):
     sess = await get_session_or_404(db, session_id)
@@ -203,6 +238,8 @@ async def get_counselor_report(session_id: str, db: AsyncSession = Depends(get_d
         )
     out = await run_agent_stage(sess, stage="counselor_report", chat_history=list(sess.messages))
     report = dict(out.get("counselor_report") or {})
+    idx = min(sess.active_plan_index, len(plans) - 1)
+    _attach_programs_to_report(report, sess, plans[idx])
     report["share_code"] = sess.share_code
     return report
 
@@ -218,17 +255,26 @@ async def create_counselor_share(session_id: str, db: AsyncSession = Depends(get
         )
     out = await run_agent_stage(sess, stage="counselor_report", chat_history=list(sess.messages))
     report = dict(out.get("counselor_report") or {})
+    idx = min(sess.active_plan_index, len(plans) - 1)
+    budget = loads_json(sess.budget_json, {})
+    active_view = plan_view(plans[idx], budget, sido=sess.sido, sigungu=sess.sigungu)
+    _attach_programs_to_report(report, sess, plans[idx])
     share_code = base64.b32encode(secrets.token_bytes(10)).decode("ascii")
     while await db.get(SharedPlan, share_code) is not None:
         share_code = base64.b32encode(secrets.token_bytes(10)).decode("ascii")
     stored_report = {k: v for k, v in report.items() if k != "session_id"}
     stored_report["share_code"] = share_code
+    user_snapshot = public_plan_snapshot({"budget": budget, "plan": active_view})
     db.add(
         SharedPlan(
             share_code=share_code,
             session_id=sess.id,
             plan_snapshot_json=json.dumps(
-                {"report_type": "counselor", "counselor_report": stored_report},
+                {
+                    "report_type": "counselor",
+                    "counselor_report": stored_report,
+                    "user_snapshot": user_snapshot,
+                },
                 ensure_ascii=False,
             ),
             expires_at=session_expires_at(sess.created_at),

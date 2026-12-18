@@ -235,6 +235,7 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     assert c_body["report_type"] == "counselor"
     assert sid not in c_shared.text
     assert c_body["counselor_report"]["applicant"]["welfare_center"] == "제주장애인종합복지관"
+    assert c_body["snapshot"]["plan"]["name"]
     assert len(c_body["counselor_report"]["verified_sources"]["policy_documents"]) >= 1
 
     # A changed budget invalidates the draft combinations, not the previously shared plan.
@@ -523,6 +524,36 @@ async def test_legacy_shared_plan_hides_private_session_fields(client: AsyncClie
     assert res.json()["snapshot"]["plan"]["name"] == "이전 계획"
     assert set(res.json()["snapshot"]) == {"budget", "plan"}
     assert sid not in res.text
+
+
+def test_local_programs_grounding_and_lean_fields():
+    from back.services.local_programs import match_local_programs
+
+    seoul_progs = match_local_programs(
+        "서울특별시",
+        "강북구",
+        {"candidate_id": "act_culture", "title": "무장애 문화·나들이 체험", "source_type": "activity"},
+    )
+    assert len(seoul_progs) >= 1
+    assert set(seoul_progs[0]) == {"title", "org", "place", "schedule", "fee", "status", "apply_url"}
+    assert seoul_progs[0]["apply_url"].startswith("https://yeyak.seoul.go.kr/")
+    assert "강북구" in seoul_progs[0]["place"]
+
+    # Must never fabricate programs for regions without real program data
+    jeju_progs = match_local_programs(
+        "제주특별자치도",
+        "제주시",
+        {"candidate_id": "act_culture", "title": "무장애 문화·나들이 체험", "source_type": "activity"},
+    )
+    assert jeju_progs == []
+
+    # Non-activity items must not receive local activity programs
+    dev_progs = match_local_programs(
+        "서울특별시",
+        "강북구",
+        {"candidate_id": "dev_1", "title": "전동휠체어 나군", "source_type": "assistive_device"},
+    )
+    assert dev_progs == []
 
 
 @pytest.mark.asyncio
