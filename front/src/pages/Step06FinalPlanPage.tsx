@@ -5,6 +5,7 @@ import {
   BookOpen,
   CheckCircle2,
   Copy,
+  FileText,
   Mail,
   Printer,
   RotateCcw,
@@ -13,9 +14,12 @@ import {
 } from "lucide-react";
 import { formatWon } from "../api/client";
 import { fetchDisabilities } from "../api/meta";
+import { fetchExportText } from "../api/planable";
 import { OntologyBadge } from "../components/common/OntologyBadge";
+import { PlanExpenses } from "../components/common/PlanExpenses";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
+import { citationLabel } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 const VOUCHER_SHORT_NAMES: Record<string, string> = {
@@ -63,7 +67,7 @@ export const Step06FinalPlanPage: React.FC = () => {
   useEffect(() => {
     if (plan) {
       setTtsText(
-        `6단계 최종 결정. 플랜에이블 개인예산 모의 이용계획서가 완성되었어요. 총 사용 예정 금액은 ${formatWon(plan.total_cost)}이고 남은 예산은 ${formatWon(plan.remaining_budget)}이에요. 아래 온톨로지 규정 체크리스트를 꼭 확인해 주세요.`,
+        `6단계 최종 결정. 플랜에이블 개인예산 모의 이용계획서가 완성되었어요. 총 사용 예정 금액은 ${formatWon(plan.total_cost)}이고 남은 예산은 ${formatWon(plan.remaining_budget)}이에요. 지원받기 전에 확인할 일도 읽어 주세요.`,
       );
     }
   }, [plan, setTtsText]);
@@ -85,6 +89,21 @@ export const Step06FinalPlanPage: React.FC = () => {
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
+  const handleExport = async () => {
+    if (!session) return;
+    try {
+      const { text } = await fetchExportText(session.session_id);
+      const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "플랜에이블_모의이용계획서.txt";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      showToast("이용계획서를 저장하지 못했어요. 다시 시도해 주세요.");
+    }
+  };
+
   if (!session || !plan) {
     return (
       <MobileShell stepNum={6}>
@@ -101,7 +120,7 @@ export const Step06FinalPlanPage: React.FC = () => {
       stepNum={6}
       footer={
         <div className="space-y-2">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={!shareUrl}
@@ -124,6 +143,13 @@ export const Step06FinalPlanPage: React.FC = () => {
               className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
             >
               <Printer className="w-3.5 h-3.5 text-trust" /> 인쇄/PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleExport}
+              className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
+            >
+              <FileText className="w-3.5 h-3.5 text-trust" /> 텍스트 저장
             </button>
           </div>
           <p className="text-[11px] text-muted">
@@ -152,7 +178,7 @@ export const Step06FinalPlanPage: React.FC = () => {
         stepCode="06"
         stepLabel="최종 결정"
         title="이용계획을 확인해 주세요"
-        subtitle="온톨로지 검증과 정책 원문 출처가 담긴 나만의 모의 이용계획서예요."
+        subtitle="활동에 쓸 돈과 지원받기 전에 확인할 일을 살펴보세요."
         onBack={() => setStep("5")}
       />
 
@@ -187,10 +213,8 @@ export const Step06FinalPlanPage: React.FC = () => {
             </dd>
           </div>
           <div>
-            <dt className="text-muted text-[11px]">계획 기간 · 전환</dt>
-            <dd className="font-bold text-ink">
-              {budget.months || 6}개월 · {budget.conversion_ratio || 20}%
-            </dd>
+            <dt className="text-muted text-[11px]">계획 기간</dt>
+            <dd className="font-bold text-ink">{budget.months || 6}개월</dd>
           </div>
           <div className="col-span-2">
             <dt className="text-muted text-[11px]">이용 바우처</dt>
@@ -201,14 +225,14 @@ export const Step06FinalPlanPage: React.FC = () => {
         {/* Ontology region status badges */}
         <div className="flex flex-wrap gap-1.5 py-2.5 border-b border-line">
           {onto.is_pilot_2026_r1 ? (
-            <OntologyBadge label="R1 2026 개인예산 시범지역" />
+            <OntologyBadge label="2026 개인예산제 시범지역" />
           ) : (
             <OntologyBadge label="비시범지역 모의체험" />
           )}
-          {onto.is_pilot_beneficiary_r8 && <OntologyBadge label="R8 시범수급자 대상" />}
+          {onto.is_pilot_beneficiary_r8 && <OntologyBadge label="시범사업 상담을 받아 보세요" />}
           {Array.isArray(onto.coverage_gap_disabilities) &&
             onto.coverage_gap_disabilities.length > 0 && (
-              <OntologyBadge label="R7 건보 사각지대 안내" />
+              <OntologyBadge label="건강보험 보조기기 지원 없음" />
             )}
           {session.share_code && (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-canvas border border-line text-muted">
@@ -218,23 +242,8 @@ export const Step06FinalPlanPage: React.FC = () => {
         </div>
 
         {/* Final items table */}
-        <div className="py-3 border-b border-line space-y-2.5">
-          {plan.items
-            .filter((it) => it.count > 0)
-            .map((it, idx) => (
-              <div key={idx} className="flex items-start justify-between gap-2 text-xs">
-                <div>
-                  <span className="font-bold text-ink">{it.title}</span>
-                  <span className="text-muted ml-1.5">
-                    {it.count}
-                    {it.unit_label}
-                  </span>
-                </div>
-                <span className="font-extrabold text-ink shrink-0">
-                  {formatWon(it.unit_price * it.count)}
-                </span>
-              </div>
-            ))}
+        <div className="py-3 border-b border-line">
+          <PlanExpenses items={plan.items} />
         </div>
 
         {/* Totals */}
@@ -244,7 +253,7 @@ export const Step06FinalPlanPage: React.FC = () => {
             <span className="text-base font-black text-pri">{formatWon(plan.total_cost)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-muted">희망 예산 (전환 한도 {formatWon(budget.total_limit)})</span>
+            <span className="text-muted">희망 예산 (총 한도 {formatWon(budget.total_limit)})</span>
             <span className="font-bold text-ink">{formatWon(targetBudget)}</span>
           </div>
           <div className="flex justify-between">
@@ -262,7 +271,7 @@ export const Step06FinalPlanPage: React.FC = () => {
       {checklist.length > 0 && (
         <section className="mb-4">
           <h3 className="text-xs font-extrabold text-ink mb-2">
-            온톨로지 기반 행정 체크리스트 (HermiT 추론)
+지원받기 전에 확인할 일
           </h3>
           <div className="space-y-2">
             {checklist.map((item, idx) => {
@@ -275,7 +284,7 @@ export const Step06FinalPlanPage: React.FC = () => {
                       ? "bg-mint border-trust/30 text-trust"
                       : "bg-canvas border-line text-ink";
               return (
-                <div key={idx} className={`rounded-2xl border p-3.5 text-xs ${cls}`}>
+                <div key={idx} className={`print-keep rounded-2xl border p-3.5 text-xs ${cls}`}>
                   <div className="flex items-start gap-2">
                     {item.severity === "success" ? (
                       <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
@@ -284,7 +293,11 @@ export const Step06FinalPlanPage: React.FC = () => {
                     )}
                     <div>
                       <div className="font-extrabold">{item.title}</div>
-                      <p className="mt-1 opacity-90 leading-relaxed text-ink/85">{item.detail}</p>
+                      {item.detail.includes("\n") ? (
+                        <ul className="mt-1 list-disc space-y-1 pl-4 leading-relaxed text-ink/85">
+                          {item.detail.split("\n").filter(Boolean).map((line, i) => <li key={i}>{line}</li>)}
+                        </ul>
+                      ) : <p className="mt-1 leading-relaxed text-ink/85">{item.detail}</p>}
                     </div>
                   </div>
                 </div>
@@ -302,12 +315,10 @@ export const Step06FinalPlanPage: React.FC = () => {
             <span>참고 정책·지침 원문 출처 ({citations.length}건)</span>
           </div>
           <ul className="space-y-2 text-[11px] text-ink/85">
-            {citations.slice(0, 4).map((c, i) => (
-              <li key={i} className="bg-white rounded-xl p-2.5 border border-line">
-                <div className="font-bold text-ink">
-                  {c.program_name} (p.{c.page_num}) — {c.section_title}
-                </div>
-                <div className="text-muted mt-0.5 truncate">{c.source_file}</div>
+            {citations.map((c, i) => (
+              <li key={i} className="print-keep rounded-xl border border-line bg-white p-2.5">
+                <div className="font-bold text-ink">{citationLabel(c)}</div>
+                <p className="mt-1 leading-relaxed text-muted">{c.summary}</p>
               </li>
             ))}
           </ul>

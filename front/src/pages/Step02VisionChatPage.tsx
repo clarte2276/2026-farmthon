@@ -3,13 +3,14 @@ import { Send, Sparkles, Volume2 } from "lucide-react";
 import { formatWon } from "../api/client";
 import { getSession, streamVisionChat, type AgentResponseSource, type ChatMessageItem } from "../api/planable";
 import { AgentReplySource } from "../components/common/AgentReplySource";
+import { Ontori } from "../components/common/Ontori";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { useSpeechTTS } from "../hooks/useSpeechTTS";
 import { usePlanStore } from "../store/usePlanStore";
 
 const QUICK_CHIPS = [
-  "바리스타 자격증",
+  "자격증",
   "운동·건강",
   "친구 모임",
   "보조기기 알아보기",
@@ -32,7 +33,7 @@ export const Step02VisionChatPage: React.FC = () => {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [messages, streamingReply]);
 
   useEffect(() => {
@@ -184,7 +185,7 @@ export const Step02VisionChatPage: React.FC = () => {
           </span>
         </div>
         <div className="text-muted">
-          월 전환 <strong className="text-ink">{formatWon(budget.monthly_limit || 0)}</strong>
+          한 달 한도 <strong className="text-ink">{formatWon(budget.monthly_limit || 0)}</strong>
         </div>
       </div>
 
@@ -193,8 +194,9 @@ export const Step02VisionChatPage: React.FC = () => {
         {messages.map((m, idx) => (
           <div
             key={m.id ?? idx}
-            className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+            className={`flex items-end gap-2 ${m.role === "user" ? "justify-end" : "justify-start"}`}
           >
+            {m.role === "assistant" && <Ontori pose={idx === 0 ? "hi" : "guide"} className="h-11 w-8 shrink-0" />}
             <div
               className={`max-w-[84%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                 m.role === "user"
@@ -203,29 +205,35 @@ export const Step02VisionChatPage: React.FC = () => {
               }`}
             >
               <p className="whitespace-pre-wrap">{m.content}</p>
-              <AgentReplySource source={m.metadata?.response_source} />
               {m.role === "assistant" && (
-                <button
-                  type="button"
-                  onClick={() => speak(m.content)}
-                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-pri/80 hover:text-pri"
-                >
-                  <Volume2 className="w-3 h-3" /> 이 말 읽어주기
-                </button>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <AgentReplySource source={m.metadata?.response_source} />
+                  <button
+                    type="button"
+                    onClick={() => speak(m.content)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-pri/80 hover:text-pri"
+                  >
+                    <Volume2 className="w-3 h-3" /> 이 말 읽어주기
+                  </button>
+                </div>
               )}
             </div>
           </div>
         ))}
 
         {sending && !streamingReply && (
-          <p role="status" className="rounded-xl bg-peach px-3 py-2 text-xs text-muted">답변을 기다리고 있어요…</p>
+          <div className="flex items-end gap-2">
+            <Ontori pose="think" className="h-11 w-8 shrink-0" />
+            <p role="status" className="rounded-xl bg-peach px-3 py-2 text-xs text-muted">답변을 기다리고 있어요…</p>
+          </div>
         )}
         {streamingReply && (
-          <div className="flex justify-start">
+          <div className="flex items-end gap-2">
+            <Ontori pose="guide" className="h-11 w-8 shrink-0" />
             <div className="max-w-[84%] rounded-2xl rounded-bl-sm px-3.5 py-2.5 text-sm leading-relaxed bg-peach text-ink border border-acc/30">
               <p className="whitespace-pre-wrap">
                 {streamingReply}
-                <span className="inline-block w-1.5 h-4 ml-0.5 bg-pri animate-pulse align-middle" />
+                <span className="inline-block w-1.5 h-4 ml-0.5 bg-pri animate-pulse motion-reduce:animate-none align-middle" />
               </p>
             </div>
           </div>

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
+from typing import Annotated, Any, Dict, List, Literal, TypedDict
 
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
@@ -79,67 +79,20 @@ class PlanableAgentState(TypedDict, total=False):
 # =========================================================================
 
 class VisionTurnOutput(BaseModel):
-    reply: str = Field(description="이용자에게 보내는 따뜻하고 쉬운 한국어 답변 (2~3문장)")
+    reply: str = Field(description="이용자에게 보내는 쉽고 짧은 한국어 답변 (1~2문장)")
     keywords: List[str] = Field(default_factory=list, description="대화에서 추출한 핵심 관심 키워드")
     goals: List[str] = Field(default_factory=list, description="이용자가 말한 꿈·목표 요약")
     needs: List[str] = Field(default_factory=list, description="필요한 지원(교육/기기/이동/모임 등)")
     ready_for_candidates: bool = Field(default=False, description="활동 후보 찾기로 넘어갈 준비가 되었는지 여부")
 
 
-class PolicyCitationSchema(BaseModel):
-    chunk_id: Optional[str] = None
-    program_name: Optional[str] = None
-    source_file: Optional[str] = None
-    page_num: Optional[str] = None
-    section_title: Optional[str] = None
-    excerpt: Optional[str] = None
+class CandidateSelectionOutput(BaseModel):
+    candidate_ids: list[str] = Field(max_length=9, description="제공된 후보 ID만 적합한 순서로 선택")
 
 
-class CandidateItemSchema(BaseModel):
-    id: str
-    title: str
-    category: str
-    source_type: Literal["activity", "assistive_device", "welfare_service"]
-    description: str
-    unit_price: int = Field(ge=0)
-    unit_label: str = Field(default="회")
-    schedule_hint: str = Field(default="")
-    expected_gain: str = Field(default="")
-    related_to_vision: bool = Field(default=True)
-    ontology_badges: List[str] = Field(default_factory=list)
-    device_id: Optional[str] = None
-    service_id: Optional[str] = None
-    policy_citation: Optional[PolicyCitationSchema] = None
+class ActivityTitleOutput(BaseModel):
+    title: str = Field(default="", max_length=80, description="사용자가 직접 말한 활동 이름. 알아볼 수 없으면 빈 문자열")
 
 
-class CandidateListOutput(BaseModel):
-    candidates: List[CandidateItemSchema]
-
-
-class PlanItemOutput(BaseModel):
-    candidate_id: str
-    title: str
-    source_type: Literal["activity", "assistive_device", "welfare_service"]
-    unit_price: int = Field(ge=0)
-    count: int = Field(ge=0)
-    unit_label: str = Field(default="회")
-    ontology_badges: List[str] = Field(default_factory=list)
-
-
-class PlanOptionOutput(BaseModel):
-    name: str
-    strategy: Literal["balanced", "focused", "light"]
-    description: str
-    tags: List[str] = Field(default_factory=list)
-    items: List[PlanItemOutput]
-    expected_changes: List[str] = Field(default_factory=list)
-
-
-class ComposedPlansOutput(BaseModel):
-    plans: List[PlanOptionOutput] = Field(min_length=3, max_length=3)
-
-
-class ModifiedPlanOutput(BaseModel):
-    counts: List[int] = Field(description="각 항목의 변경된 이용 횟수 목록 (기존 항목 순서 동일)")
-    changed_indices: List[int] = Field(default_factory=list, description="횟수가 바뀐 항목 인덱스")
-    explanation: str = Field(description="이용자에게 변경 내용과 예산 영향을 쉽게 설명하는 한국어 메시지")
+class PlanNotesOutput(BaseModel):
+    notes: list[str] = Field(max_length=3, description="각 조합에 대한 짧은 정성적 도움말")

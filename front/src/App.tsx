@@ -55,7 +55,7 @@ export const App: React.FC = () => {
         <div className="py-20 flex flex-col items-center justify-center text-center">
           <Loader2 className="w-8 h-8 text-pri animate-spin mb-3" />
           <p className="text-sm font-bold text-ink">플랜에이블을 준비하고 있어요...</p>
-          <p className="text-xs text-muted mt-1">온톨로지 기반 개인예산 모의계획</p>
+          <p className="text-xs text-muted mt-1">개인예산 모의계획</p>
         </div>
       </MobileShell>
     );

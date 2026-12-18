@@ -5,9 +5,11 @@ import { composePlans, getSession, type AgentResponseSource } from "../api/plana
 import { AgentReplySource } from "../components/common/AgentReplySource";
 import { DonutBudgetChart } from "../components/common/DonutBudgetChart";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
+import { Ontori } from "../components/common/Ontori";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
+import { hasPendingCosts, itemCostLabel, PENDING_COST_NOTE } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 export const Step04PlansPage: React.FC = () => {
@@ -28,7 +30,7 @@ export const Step04PlansPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [steps, setSteps] = useState<ProgressStepItem[]>([
     { step: 1, label: "고른 활동 정리하기", status: "active" },
-    { step: 2, label: "예산에 맞게 횟수 나누기", status: "pending" },
+    { step: 2, label: "활동에 맞는 횟수 정하기", status: "pending" },
     { step: 3, label: "조합 3가지 만들기", status: "pending" },
   ]);
 
@@ -53,7 +55,7 @@ export const Step04PlansPage: React.FC = () => {
     setErrorMsg(null);
     setSteps([
       { step: 1, label: "고른 활동 정리하기", status: "done" },
-      { step: 2, label: "예산에 맞게 횟수 나누기", status: "active" },
+      { step: 2, label: "활동에 맞는 횟수 정하기", status: "active" },
       { step: 3, label: "조합 3가지 만들기", status: "pending" },
     ]);
 
@@ -62,7 +64,7 @@ export const Step04PlansPage: React.FC = () => {
       setSource(composed.response_source);
       setSteps([
         { step: 1, label: "고른 활동 정리하기", status: "done" },
-        { step: 2, label: "예산에 맞게 횟수 나누기", status: "done" },
+        { step: 2, label: "활동에 맞는 횟수 정하기", status: "done" },
         { step: 3, label: "조합 3가지 만들기", status: "done" },
       ]);
       const refreshed = await getSession(session.session_id);
@@ -128,15 +130,14 @@ export const Step04PlansPage: React.FC = () => {
         stepCode="04"
         stepLabel="세부 계획 조합 비교"
         title="어울리는 조합을 비교해 보세요"
-        subtitle="예산 안에서 3가지(균형·핵심중심·가볍게 60%) 조합을 만들어 드렸어요."
+        subtitle="활동에 맞는 횟수로 만든 세 가지 조합을 비교해 보세요."
         onBack={loading ? undefined : () => setStep("3")}
       />
 
-      <AgentReplySource source={source} />
       {loading ? (
         <LoadingSteps
           title="3가지 조합을 만들고 있어요"
-          subtitle="예산 초과 여부를 자동으로 검증(budget_guard)하고 있어요."
+          subtitle="횟수와 금액이 알맞은지 확인하고 있어요."
           steps={steps}
         />
       ) : errorMsg ? (
@@ -152,6 +153,10 @@ export const Step04PlansPage: React.FC = () => {
         </div>
       ) : active ? (
         <div className="space-y-4">
+          <div className="no-print flex items-center gap-2">
+            <Ontori pose="cheer" className="h-12 w-10 shrink-0" />
+            <AgentReplySource source={source} />
+          </div>
           {/* 3 Combination Tabs */}
           <div className="grid grid-cols-3 gap-1.5">
             {plans.map((p, idx) => (
@@ -203,13 +208,13 @@ export const Step04PlansPage: React.FC = () => {
                     <div className="min-w-0">
                       <div className="text-sm font-extrabold text-ink">{it.title}</div>
                       <div className="text-[11px] text-muted mt-0.5">
-                        {it.unit_price === 0
-                          ? `본인부담 0원 · ${it.count}${it.unit_label}`
-                          : `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`}
+                        {it.unit_price != null && it.unit_price > 0
+                          ? `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`
+                          : `${it.count}${it.unit_label}`}
                       </div>
                     </div>
                     <div className="text-sm font-extrabold text-pri shrink-0">
-                      {formatWon(it.unit_price * it.count)}
+                      {itemCostLabel(it, it.count)}
                     </div>
                   </div>
                   {it.ontology_badges && it.ontology_badges.length > 0 && (
@@ -239,6 +244,7 @@ export const Step04PlansPage: React.FC = () => {
             </section>
           )}
 
+          {hasPendingCosts(active.items) && <p className="text-xs text-muted">{PENDING_COST_NOTE}</p>}
           {/* Notice */}
           <div className="rounded-xl bg-canvas border border-line p-3 flex items-start gap-2 text-[11px] text-muted">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />

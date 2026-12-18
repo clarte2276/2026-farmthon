@@ -1,175 +1,184 @@
-"""Step 05 Node: Natural-language plan modification + re-validation via budget_guard."""
+"""Recognize a plan edit in Korean; keep prices and all quantity changes in code."""
 
 from __future__ import annotations
 
 import copy
-import json
+import hashlib
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
+from agent.nodes.candidate_recommender import ACTIVITY_CATALOG
+from agent.plan_rules import apply_counts, item_price, limit_counts, plan_item, plan_months, total_cost
+from agent.presentation import plain_text
 from agent.prompts import PLAN_MODIFIER_SYSTEM_PROMPT
-from agent.state import ModifiedPlanOutput, PlanableAgentState
+from agent.state import ActivityTitleOutput, PlanableAgentState
 from agent.tools import get_target_budget
 
 logger = logging.getLogger(__name__)
-
-KOREAN_NUMS = {
-    "한": 1, "하나": 1, "일": 1,
-    "두": 2, "둘": 2, "이": 2,
-    "세": 3, "셋": 3, "삼": 3,
-    "네": 4, "넷": 4, "사": 4,
-    "다섯": 5, "오": 5,
-    "여섯": 6, "육": 6,
-    "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
-}
+_KOREAN_NUMS = {"한": 1, "하나": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "네": 4, "넷": 4,
+                "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10}
+_QUANTITY = r"(\d+|" + "|".join(_KOREAN_NUMS) + r")\s*(?:번|회|개|대|수업|체험|외출)"
+_ORDINALS = (r"첫\s*번째|첫째", r"두\s*번째|둘째", r"세\s*번째|셋째", r"네\s*번째|넷째")
+_ADD = re.compile(r"추가|새로\s*넣|넣어")
+_GENERIC = {"항목", "계획", "수업", "교육", "자격증", "지원", "활동", "준비", "체험", "모임"}
 
 
-def _parse_delta(text: str) -> int:
-    m = re.search(r"(\d+)\s*(?:번|회|개|대)", text)
-    if m:
-        return int(m.group(1))
-    for word, val in KOREAN_NUMS.items():
-        if re.search(rf"{word}\s*(?:번|회|개|대)", text):
-            return val
-    return 1
+def _name_key(value: str) -> str:
+    return re.sub(r"[^\w가-힣]", "", value.casefold())
 
 
-def _deterministic_modify(
-    items: List[Dict[str, Any]],
-    counts: List[int],
-    request: str,
-    target_budget: int,
-) -> ModifiedPlanOutput:
-    if not items:
-        return ModifiedPlanOutput(counts=[], changed_indices=[], explanation="조정할 항목이 없어요.")
-    new_counts = list(counts)
-    changed: List[int] = []
-    req = (request or "").strip()
-
-    # Budget-fit command
-    if any(k in req for k in ("예산에 맞", "예산 안", "초과 줄", "자동 조정")):
-        total = sum(int(it["unit_price"]) * c for it, c in zip(items, new_counts))
-        for idx in sorted(range(len(items)), key=lambda i: int(items[i]["unit_price"]), reverse=True):
-            if total <= target_budget:
-                break
-            unit = int(items[idx]["unit_price"])
-            if unit > 0 and new_counts[idx] > 0:
-                remove = min(new_counts[idx], (total - target_budget + unit - 1) // unit)
-                new_counts[idx] -= remove
-                total -= remove * unit
-                changed.append(idx)
-        return ModifiedPlanOutput(
-            counts=new_counts,
-            changed_indices=changed,
-            explanation="희망 예산 안에 들어오도록 단가가 높은 항목의 횟수를 자동으로 조정했어요.",
-        )
-
-    # Find matching item by token overlap or Korean ordinal
-    target_idx = 0
-    best_score = 0
-    for i, it in enumerate(items):
-        tokens = [t for t in re.split(r"[\s·()]+", it["title"]) if len(t) >= 2]
-        score = sum(1 for t in tokens if t in req)
-        if score > best_score:
-            best_score = score
-            target_idx = i
-
-    if best_score == 0:
-        ordinals = (r"첫\s*번째|첫째", r"두\s*번째|둘째", r"세\s*번째|셋째", r"네\s*번째|넷째")
-        for idx_val, marker in enumerate(ordinals[:len(items)]):
-            if re.search(marker, req):
-                target_idx = idx_val
-                break
-
-    delta = _parse_delta(req)
-    exact_match = re.search(r"(\d+)\s*(?:번|회|개|대)\s*(?:로|으로)", req)
-    if any(k in req for k in ("빼", "없애", "제외", "안 할")) or re.search(r"(?<!\d)0\s*회", req):
-        new_counts[target_idx] = 0
-        changed.append(target_idx)
-        expl = f"'{items[target_idx]['title']}' 항목을 0회로 제외했어요."
-    elif exact_match and not any(k in req for k in ("더", "추가", "늘", "줄", "덜")):
-        old = new_counts[target_idx]
-        new_counts[target_idx] = max(0, int(exact_match.group(1)))
-        changed.append(target_idx)
-        expl = f"'{items[target_idx]['title']}'을(를) {old}회에서 {new_counts[target_idx]}회로 바꿨어요."
-    elif any(k in req for k in ("줄", "덜", "적게", "감소", "낮")):
-        old = new_counts[target_idx]
-        new_counts[target_idx] = max(0, old - delta)
-        changed.append(target_idx)
-        expl = f"'{items[target_idx]['title']}'을(를) {old}회에서 {new_counts[target_idx]}회로 줄였어요."
-    else:
-        old = new_counts[target_idx]
-        new_counts[target_idx] = old + delta
-        changed.append(target_idx)
-        expl = f"'{items[target_idx]['title']}'을(를) {old}회에서 {new_counts[target_idx]}회로 늘렸어요."
-
-    return ModifiedPlanOutput(counts=new_counts, changed_indices=changed, explanation=expl)
+def _title_keys(title: str) -> set[str]:
+    return {_name_key(title), _name_key(title.split("(", 1)[0])} - {""}
 
 
-def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
+def _quantity(match: re.Match[str] | None, default: int = 1) -> int:
+    if not match:
+        return default
+    number = match[1]
+    return min(int(number), 100_000) if number.isdecimal() else _KOREAN_NUMS[number]
+
+
+def _ordinal(text: str) -> tuple[int | None, str]:
+    match = re.search(r"(\d+)\s*(?:번째|번\s*항목)", text)
+    if match:
+        return int(match[1]) - 1, text[:match.start()] + " " + text[match.end():]
+    for i, pattern in enumerate(_ORDINALS):
+        match = re.search(pattern, text)
+        if match:
+            return i, text[:match.start()] + " " + text[match.end():]
+    return None, text
+
+
+def _existing_item(items: list[dict[str, Any]], title: str) -> int | None:
+    wanted = _name_key(title)
+    return next((i for i, item in enumerate(items) if wanted in _title_keys(item["title"])), None)
+
+
+def _find_item(items: list[dict[str, Any]], request: str, ordinal: int | None) -> int | None:
+    if ordinal is not None:
+        return ordinal if 0 <= ordinal < len(items) else None
+    clean = _name_key(request)
+    names = [(len(key), i) for i, it in enumerate(items) for key in _title_keys(it["title"]) if key in clean]
+    if names:
+        return max(names)[1]
+    word_scores = [sum(t in request for t in set(re.findall(r"[\w가-힣]{2,}", it["title"])) - _GENERIC) for it in items]
+    high = max(word_scores, default=0)
+    return word_scores.index(high) if high and word_scores.count(high) == 1 else None
+
+
+def _requested_title(text: str) -> str:
+    before = _ADD.split(text, maxsplit=1)[0]
+    before = re.sub(r"^(?:그리고|또|새\s*활동으로|이번에는|계획에)\s+", "", before.strip())
+    before = re.sub(_QUANTITY + r"\s*(?:를|을|만)?\s*$", "", before)
+    name = " ".join(plain_text(before).split()).strip(" .,?!\"'·")
+    name = re.sub(r"(?:을|를|도)\s*$", "", name).strip()
+    if not 2 <= len(name) <= 80 or name in _GENERIC or name == "횟수":
+        return ""
+    return name
+
+
+def _suggest_title(request: str) -> str:
+    try:
+        out = get_openrouter_llm(streaming=False, max_output_tokens=256).with_structured_output(ActivityTitleOutput).invoke([
+            SystemMessage(content=PLAN_MODIFIER_SYSTEM_PROMPT), HumanMessage(content=request),
+        ])
+        # Accept only a name actually spoken by the user, never an invented title or price.
+        name = " ".join(plain_text(out.title if out else "").split())
+        return name if 2 <= len(name) <= 80 and name in request and name not in _GENERIC else ""
+    except Exception as exc:
+        logger.warning("OpenRouter activity title unavailable (%s)", type(exc).__name__)
+        return ""
+
+
+def _new_item(title: str) -> dict[str, Any]:
+    key = _name_key(title)
+    catalog = next((c for c in ACTIVITY_CATALOG if key in _title_keys(c["title"])), None)
+    if catalog:
+        return plan_item({**catalog, "source_type": "activity"})
+    return plan_item({
+        "id": "custom_" + hashlib.sha256(key.encode()).hexdigest()[:16],
+        "title": title, "source_type": "activity", "unit_price": None,
+        "unit_label": "체험" if "체험" in title else "수업" if "수업" in title or "자격증" in title else "회",
+    })
+
+
+def plan_modifier_node(state: PlanableAgentState) -> dict[str, Any]:
     plans = copy.deepcopy(state.get("plans") or [])
     idx = int(state.get("active_plan_index") or 0)
-    if not plans or idx >= len(plans):
-        return {"assistant_reply": "수정할 계획 조합을 찾지 못했어요."}
-
+    if not 0 <= idx < len(plans):
+        return {"assistant_reply": "조정할 조합이 없어요.", "response_source": "local_rules"}
     plan = plans[idx]
-    items = plan.get("items") or []
-    current_counts = state.get("current_counts")
-    if current_counts and len(current_counts) == len(items):
-        base_counts = [max(0, int(c)) for c in current_counts]
+    items = plan.setdefault("items", [])
+    budget = state.get("budget") or {}
+    months, target = plan_months(budget), get_target_budget(budget)
+    counts = state.get("current_counts")
+    counts = counts if counts is not None and len(counts) == len(items) else [int(it.get("count") or 0) for it in items]
+    base = list(counts)
+    requested = limit_counts(items, months, base)
+    req = state.get("modification_request") or ""
+    ordinal, text = _ordinal(req)
+    selected = None
+    added = False
+    source = "local_rules"
+    fit = any(k in req for k in ("예산에 맞", "예산 안", "초과 줄", "자동 조정"))
+
+    if fit:
+        cost = total_cost([{**item, "count": count} for item, count in zip(items, requested)])
+        for i in sorted(range(len(items)), key=lambda j: item_price(items[j]) or 0, reverse=True):
+            unit = item_price(items[i]) or 0
+            if cost <= target:
+                break
+            if unit:
+                move = min(requested[i], (cost - target + unit - 1) // unit)
+                requested[i] -= move
+                cost -= move * unit
+    elif _ADD.search(text) and ordinal is None:
+        title = _requested_title(text)
+        if not title and not re.search(_QUANTITY, text) and has_valid_openrouter_key():
+            title = _suggest_title(req)
+            if title:
+                source = "openrouter"
+        if title:
+            selected = _existing_item(items, title)
+            if selected is None and len(items) < 64:
+                items.append(_new_item(title))
+                selected, added = len(items) - 1, True
+                requested.append(0)
+                base.append(0)
     else:
-        base_counts = [int(it.get("count", 0)) for it in items]
+        selected = _find_item(items, text, ordinal)
 
-    req = (state.get("modification_request") or "").strip()
-    target_budget = get_target_budget(state.get("budget") or {})
+    if selected is not None:
+        delta = _quantity(re.search(_QUANTITY, text))
+        exact = re.search(_QUANTITY + r"\s*(?:으로|로)", text)
+        if any(k in text for k in ("빼", "없애", "제외", "안 할")) or re.search(r"(?<!\d)0\s*회", text):
+            requested[selected] = 0
+        elif exact:
+            requested[selected] = _quantity(exact)
+        elif any(k in text for k in ("줄", "덜", "적게", "감소", "낮")):
+            requested[selected] = max(0, requested[selected] - delta)
+        elif added or any(k in text for k in ("더", "추가", "늘", "많이", "넣")):
+            requested[selected] += delta
 
-    result: ModifiedPlanOutput | None = None
-    if has_valid_openrouter_key() and req:
-        try:
-            llm = get_openrouter_llm(temperature=0.1, streaming=False, max_output_tokens=1024).with_structured_output(ModifiedPlanOutput)
-            payload = {
-                "target_budget": target_budget,
-                "request": req,
-                "items": [
-                    {
-                        "index": i,
-                        "title": it["title"],
-                        "unit_price": it["unit_price"],
-                        "current_count": base_counts[i],
-                    }
-                    for i, it in enumerate(items)
-                ],
-            }
-            cand_out: ModifiedPlanOutput | None = llm.invoke([
-                SystemMessage(content=PLAN_MODIFIER_SYSTEM_PROMPT),
-                HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
-            ])
-            if cand_out is not None and len(cand_out.counts) == len(items):
-                result = cand_out
-        except Exception as exc:
-            logger.warning("OpenRouter plan_modifier fallback (%s)", type(exc).__name__)
-
-    source = "openrouter" if result is not None else "local_rules"
-    if result is None:
-        result = _deterministic_modify(items, base_counts, req, target_budget)
-
-    actual_changed: List[int] = []
-    for i, it in enumerate(items):
-        updated_cnt = max(0, int(result.counts[i]))
-        if updated_cnt != base_counts[i]:
-            actual_changed.append(i)
-        it["count"] = updated_cnt
-
-    plan["last_changed_indices"] = actual_changed
-    plans[idx] = plan
-
-    return {
-        "plans": plans,
-        "current_counts": [it["count"] for it in items],
-        "assistant_reply": result.explanation,
-        "response_source": source,
-    }
+    final = apply_counts(items, months, requested)
+    if added:
+        title = items[selected]["title"]
+        explanation = f"‘{title}’을(를) 새 항목으로 넣었어요."
+        if item_price(items[selected]) is None:
+            explanation += " 비용 확인이 필요해요. 확인되기 전까지 예산 합계에는 넣지 않아요."
+    elif selected is not None:
+        title = items[selected]["title"]
+        explanation = (f"‘{title}’을(를) {final[selected]}{items[selected].get('unit_label') or '회'}로 바꿨어요."
+                       if final[selected] != base[selected] else f"‘{title}’ 횟수는 그대로 두었어요.")
+    elif fit:
+        explanation = "희망 예산을 넘지 않도록 비용이 큰 항목부터 횟수를 줄였어요." if final != base else "이미 희망 예산 안에 있어요."
+    else:
+        explanation = "어떤 항목을 바꿀지 이름이나 번호를 알려 주세요. 새 활동은 ‘정보처리기사 자격증 추가’처럼 적어 주세요."
+    if final != requested:
+        explanation += " 계획 기간에 맞는 횟수로 정리했어요. 이동 도움은 함께 하는 활동 수까지만 넣어요."
+    plan["last_changed_indices"] = [i for i, count in enumerate(final) if count != base[i] or (added and i == selected)]
+    return {"plans": plans, "current_counts": final, "assistant_reply": explanation, "response_source": source}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Calendar, CheckCircle2, Info, MapPin, Plus, ShieldAlert, X } from "lucide-react";
 import { fetchDisabilities, fetchRegionPois, fetchRegions } from "../api/meta";
@@ -9,10 +9,11 @@ import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { usePlanStore } from "../store/usePlanStore";
 
+const DEFAULT_REGION = { sido: "서울특별시", sigungu: "강북구", code: "11305", center: "강북장애인종합복지관" };
 const WRITER_ROLES = ["본인", "가족·보호자", "후견인", "사회복지사 등"];
 const INCOME_OPTIONS: { id: "basic_livelihood" | "near_poverty" | "general"; label: string; desc: string }[] = [
-  { id: "basic_livelihood", label: "기초생활수급자", desc: "R5 보조기기 0원 우선" },
-  { id: "near_poverty", label: "차상위계층", desc: "R5 저소득 감면 적용" },
+  { id: "basic_livelihood", label: "기초생활수급자", desc: "보조기기 지원 확인" },
+  { id: "near_poverty", label: "차상위계층", desc: "본인부담 감면 확인" },
   { id: "general", label: "일반", desc: "표준 본인부담 기준" },
 ];
 
@@ -34,9 +35,10 @@ export const Step01ProfilePage: React.FC = () => {
   const [writerRole, setWriterRole] = useState(prof?.writer_role || "본인");
   const [birthDate, setBirthDate] = useState(prof?.birth_date || "1995-05-10");
   const [wheelOpen, setWheelOpen] = useState(false);
-  const [sido, setSido] = useState(prof?.sido || "제주특별자치도");
-  const [sigunguCode, setSigunguCode] = useState(prof?.sigungu_code || "50110");
-  const [welfareCenter, setWelfareCenter] = useState(prof?.welfare_center || "");
+  const [sido, setSido] = useState(prof?.sido || DEFAULT_REGION.sido);
+  const [sigunguCode, setSigunguCode] = useState(prof?.sigungu_code || DEFAULT_REGION.code);
+  const autoCenter = useRef(!prof?.sigungu_code && !prof?.welfare_center);
+  const [welfareCenter, setWelfareCenter] = useState(autoCenter.current ? DEFAULT_REGION.center : prof?.welfare_center ?? "");
   const [primaryDisability, setPrimaryDisability] = useState(prof?.primary_disability || "D01");
   const [secondaryDisabilities, setSecondaryDisabilities] = useState<string[]>(
     prof?.secondary_disabilities || [],
@@ -71,7 +73,7 @@ export const Step01ProfilePage: React.FC = () => {
     return [primaryDisability, ...secondaryDisabilities].map((c) => map.get(c)).filter(Boolean);
   }, [disabilitiesQuery.data, primaryDisability, secondaryDisabilities]);
 
-  const hasCoverageGapR7 = selectedDisabilities.some((d) => d?.is_nhis_coverage_gap);
+  const hasCoverageGap = selectedDisabilities.some((d) => d?.is_nhis_coverage_gap);
   const age = calcAge(birthDate);
 
   // Sync sigungu when sido changes and current sigungu isn't in sido
@@ -80,6 +82,10 @@ export const Step01ProfilePage: React.FC = () => {
       setSigunguCode(filteredRegions[0].sigungu_code);
     }
   }, [filteredRegions, sigunguCode]);
+
+  useEffect(() => {
+    if (autoCenter.current) setWelfareCenter(sigunguCode === DEFAULT_REGION.code ? DEFAULT_REGION.center : "");
+  }, [sigunguCode]);
 
   useEffect(() => {
     const pilotMsg = selectedRegion?.is_pilot_2026
@@ -108,7 +114,7 @@ export const Step01ProfilePage: React.FC = () => {
         writer_role: writerRole,
         birth_date: birthDate,
         sido: selectedRegion?.sido || sido,
-        sigungu: selectedRegion?.sigungu || "",
+        sigungu: selectedRegion?.sigungu || (sigunguCode === DEFAULT_REGION.code ? DEFAULT_REGION.sigungu : ""),
         sigungu_code: sigunguCode,
         welfare_center: welfareCenter.trim(),
         primary_disability: primaryDisability,
@@ -148,7 +154,7 @@ export const Step01ProfilePage: React.FC = () => {
           onClick={handleSubmit}
           className="touch-btn w-full rounded-xl bg-pri text-white font-extrabold text-sm shadow-sm active:scale-[0.99] transition disabled:opacity-50"
         >
-          {saving ? "온톨로지 확인 중..." : "예산과 목표 입력하기 →"}
+          {saving ? "정보를 확인하고 있어요…" : "예산과 목표 입력하기 →"}
         </button>
       }
     >
@@ -156,11 +162,11 @@ export const Step01ProfilePage: React.FC = () => {
         stepCode="01"
         stepLabel="이용자 정보"
         title="누구의 계획을 세울까요?"
-        subtitle="입력한 지역과 장애유형을 온톨로지(HermiT R1~R8)로 바로 확인해 드려요."
+        subtitle="사는 지역과 장애유형을 선택하면 알아볼 수 있는 도움을 안내해 드려요."
       />
 
       <p className="mb-5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-muted">
-        공개 시연용입니다. AI를 이용하면 대화와 계획에 필요한 일부 정보가 OpenRouter 및 모델 제공사로 전송될 수 있어요. 실제 생년월일, 장애·소득 정보나 개인정보를 입력하지 마세요.
+        공개 시연용입니다. AI를 이용하면 대화와 계획에 필요한 일부 정보가 외부 AI 서비스로 전송될 수 있어요. 실제 생년월일, 장애·소득 정보나 개인정보를 입력하지 마세요.
       </p>
 
       {/* 1. 작성자 */}
@@ -227,6 +233,7 @@ export const Step01ProfilePage: React.FC = () => {
             onChange={(e) => setSigunguCode(e.target.value)}
             className="touch-btn px-3 py-2.5 rounded-xl border border-line bg-white text-xs font-bold text-ink"
           >
+            {!regionsQuery.data && <option value={DEFAULT_REGION.code}>{DEFAULT_REGION.sigungu}</option>}
             {filteredRegions.map((r) => (
               <option key={r.sigungu_code} value={r.sigungu_code}>
                 {r.sigungu} {r.is_pilot_2026 ? "★시범" : ""}
@@ -257,19 +264,18 @@ export const Step01ProfilePage: React.FC = () => {
                   }`}
                 >
                   {selectedRegion.is_pilot_2026
-                    ? "2026 개인예산제 시범지역이에요 (R1)"
+                    ? "2026 개인예산제 시범지역이에요"
                     : "시범지역은 아니지만 모의계획을 체험해 볼 수 있어요"}
                 </p>
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  {selectedRegion.is_pilot_2026 && <OntologyBadge label="R1 시범지역" />}
                   {selectedRegion.infra_gap_grade === "A_Excellent" && (
-                    <OntologyBadge label="R2 인프라 우수(A)" />
+                    <OntologyBadge label="편의시설이 많은 지역" />
                   )}
                   {selectedRegion.infra_gap_grade === "C_Moderate" && (
-                    <OntologyBadge label="R3 이동·방문 우선(C)" />
+                    <OntologyBadge label="이동 도움을 먼저 살펴봐요" />
                   )}
                   {selectedRegion.livability_index !== null && (
-                    <OntologyBadge label={`거주적합도 ${selectedRegion.livability_index.toFixed(1)}점`} />
+                    <OntologyBadge label={`생활 편의 점수 ${selectedRegion.livability_index.toFixed(1)}점`} />
                   )}
                 </div>
 
@@ -278,7 +284,7 @@ export const Step01ProfilePage: React.FC = () => {
                   <div className="mt-2.5 pt-2 border-t border-black/10 text-[11px] text-ink/80">
                     <div className="flex items-center gap-1 font-bold mb-1">
                       <MapPin className="w-3 h-3 text-trust" />
-                      <span>무장애 편의시설 POI ({poisQuery.data.poi_clusters.length}종 연결)</span>
+                      <span>이용하기 편한 시설 ({poisQuery.data.poi_clusters.length}가지)</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       <span className="px-2 py-0.5 rounded bg-white/80 border border-line">
@@ -304,14 +310,15 @@ export const Step01ProfilePage: React.FC = () => {
 
       {/* 4. 이용 중인 복지관 */}
       <section className="mb-5">
-        <label className="block text-xs font-extrabold text-ink mb-2">
+        <label htmlFor="welfare-center" className="block text-xs font-extrabold text-ink mb-2">
           이용 중인 복지관 <span className="font-normal text-muted">(선택)</span>
         </label>
         <input
+          id="welfare-center"
           type="text"
           value={welfareCenter}
-          onChange={(e) => setWelfareCenter(e.target.value)}
-          placeholder="예) 제주장애인종합복지관"
+          onChange={(e) => { autoCenter.current = false; setWelfareCenter(e.target.value); }}
+          placeholder="예) 강북장애인종합복지관"
           className="touch-btn w-full px-3.5 py-2.5 rounded-xl border border-line bg-white text-sm text-ink placeholder:text-muted/70"
         />
       </section>
@@ -341,7 +348,7 @@ export const Step01ProfilePage: React.FC = () => {
         >
           {(disabilitiesQuery.data?.disabilities || []).map((d) => (
             <option key={d.code} value={d.code}>
-              {d.korean_name} ({d.code}) {d.is_nhis_coverage_gap ? "· 건보 사각지대" : ""}
+              {d.korean_name} {d.is_nhis_coverage_gap ? "· 건강보험 보조기기 지원 없음" : ""}
             </option>
           ))}
         </select>
@@ -394,16 +401,15 @@ export const Step01ProfilePage: React.FC = () => {
         </div>
 
         {/* Real-time R7 Coverage Gap Alert */}
-        {hasCoverageGapR7 && (
+        {hasCoverageGap && (
           <div className="mt-3 rounded-2xl p-3.5 bg-dangerBg border border-danger/30 flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-danger shrink-0 mt-0.5" />
             <div className="text-xs leading-relaxed">
               <p className="font-extrabold text-danger">
-                보조기기 건강보험 급여 사각지대 유형이에요 (R7)
+                이 장애유형은 건강보험 보조기기 지원이 없어요
               </p>
               <p className="text-ink/80 mt-0.5">
-                시각·언어·지적·자폐성 장애는 건보 급여 매핑이 0건이에요. 한국장애인고용공단·보건복지부 교부
-                채널 기기를 우선 추천해 드릴게요.
+                한국장애인고용공단이나 보건복지부에서 받을 수 있는 보조기기 지원을 먼저 살펴볼게요.
               </p>
             </div>
           </div>
@@ -413,7 +419,7 @@ export const Step01ProfilePage: React.FC = () => {
       {/* 6. 소득계층 (R5 매칭) */}
       <section className="mb-2">
         <label className="block text-xs font-extrabold text-ink mb-2">
-          소득계층 <span className="font-normal text-muted">(보조기기 본인부담금 R5 계산용)</span>
+          소득계층 <span className="font-normal text-muted">(보조기기 본인부담금 확인용)</span>
         </label>
         <div className="grid grid-cols-3 gap-2">
           {INCOME_OPTIONS.map((opt) => (

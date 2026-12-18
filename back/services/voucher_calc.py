@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.ontology_store import normalize_disability_code
+from agent.plan_rules import FIXED_CONVERSION_RATIO, plan_months
 
 # Official MOHW activity support tiers (1~15구간) from docs/planable.html
 ACTIVITY_TIERS: List[Dict[str, Any]] = [
@@ -159,7 +160,6 @@ def resolve_voucher_amount(v: Dict[str, Any]) -> Tuple[Optional[int], List[Dict[
 
 def calculate_budget_from_request(
     vouchers: List[Dict[str, Any]],
-    conversion_ratio: int,
     months: int,
     target_budget: Optional[int],
     target_pct: Optional[int],
@@ -208,9 +208,8 @@ def calculate_budget_from_request(
                 "message": "주간활동 확장형과 활동지원서비스를 함께 이용하면 활동지원 월 22시간이 차감돼요.",
             })
 
-    ratio = max(10, min(20, int(conversion_ratio)))
-    months = max(1, min(24, int(months)))
-    monthly_limit = monthly_total * ratio // 100
+    months = plan_months({"months": months})
+    monthly_limit = monthly_total * FIXED_CONVERSION_RATIO // 100
     total_limit = monthly_limit * months
 
     eff_pct = target_pct if target_pct is not None else 80
@@ -226,7 +225,7 @@ def calculate_budget_from_request(
         "eligibility": eligibility,
         "monthly_voucher_total": monthly_total,
         "unknown_voucher_count": unknown_count,
-        "conversion_ratio": ratio,
+        "conversion_ratio": FIXED_CONVERSION_RATIO,
         "months": months,
         "monthly_limit": monthly_limit,
         "total_limit": total_limit,

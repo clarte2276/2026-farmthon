@@ -7,6 +7,7 @@ import { ConfirmModal } from "../components/common/ConfirmModal";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
+import { hasPendingCosts, itemCostLabel, limitPlanCounts, PENDING_COST_NOTE, unitCostLabel } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 export const Step05SimulatePage: React.FC = () => {
@@ -42,12 +43,11 @@ export const Step05SimulatePage: React.FC = () => {
     }
   }, [plan, simCounts.length, setSimCounts]);
 
-  const counts = plan && simCounts.length === plan.items.length
-    ? simCounts
-    : (plan?.items || []).map((it) => it.count);
+  const items = plan?.items ?? [];
+  const counts = limitPlanCounts(items, simCounts.length === items.length ? simCounts : items.map((item) => item.count));
 
   const totalCost = (plan?.items || []).reduce(
-    (sum, it, i) => sum + it.unit_price * (counts[i] ?? it.count),
+    (sum, it, i) => sum + (it.unit_price ?? 0) * (counts[i] ?? it.count),
     0,
   );
   const remaining = targetBudget - totalCost;
@@ -65,7 +65,7 @@ export const Step05SimulatePage: React.FC = () => {
   const adjustCount = (idx: number, delta: number) => {
     const next = [...counts];
     next[idx] = Math.max(0, (next[idx] || 0) + delta);
-    setSimCounts(next);
+    setSimCounts(limitPlanCounts(items, next));
   };
 
   const handleAiModify = async (e: React.FormEvent) => {
@@ -216,6 +216,8 @@ export const Step05SimulatePage: React.FC = () => {
         {plan.items.map((it, idx) => {
           const cnt = counts[idx] ?? it.count;
           const isHl = highlighted.includes(idx);
+          const increased = counts.map((n, i) => i === idx ? n + 1 : n);
+          const canIncrease = limitPlanCounts(items, increased)[idx] > cnt;
           return (
             <div
               key={idx}
@@ -227,11 +229,11 @@ export const Step05SimulatePage: React.FC = () => {
                 <div>
                   <div className="text-sm font-extrabold text-ink">{it.title}</div>
                   <div className="text-[11px] text-muted mt-0.5">
-                    {it.unit_price === 0 ? "본인부담 0원" : `${it.unit_label}당 ${formatWon(it.unit_price)}`}
+                    {unitCostLabel(it)}
                   </div>
                 </div>
                 <div className="text-sm font-extrabold text-pri">
-                  {formatWon(it.unit_price * cnt)}
+                  {itemCostLabel(it, cnt)}
                 </div>
               </div>
 
@@ -247,7 +249,7 @@ export const Step05SimulatePage: React.FC = () => {
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-line">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || cnt === 0}
                   onClick={() => adjustCount(idx, -1)}
                   aria-label={`${it.title} 횟수 줄이기`}
                   className="w-12 h-12 rounded-xl border border-line bg-canvas hover:bg-peach grid place-items-center text-ink active:scale-95 transition"
@@ -260,7 +262,7 @@ export const Step05SimulatePage: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !canIncrease}
                   onClick={() => adjustCount(idx, 1)}
                   aria-label={`${it.title} 횟수 늘리기`}
                   className="w-12 h-12 rounded-xl border border-acc/40 bg-peach hover:bg-acc hover:text-white grid place-items-center text-pri active:scale-95 transition"
@@ -268,16 +270,21 @@ export const Step05SimulatePage: React.FC = () => {
                   <Plus className="w-5 h-5" />
                 </button>
               </div>
+              {!canIncrease && <p className="mt-2 text-[11px] text-muted">{it.count_kind === "mobility" ? "함께 하는 활동 수까지만 넣을 수 있어요." : "더 늘릴 수 없는 횟수예요."}</p>}
             </div>
           );
         })}
       </section>
+      {hasPendingCosts(items, counts) && <p className="mb-4 text-xs text-muted">{PENDING_COST_NOTE}</p>}
 
       {/* Natural Language AI Modification Box */}
       <section className="rounded-2xl bg-canvas border border-line p-4">
-        <div className="flex items-center gap-1.5 text-xs font-extrabold text-pri mb-2">
-          <Sparkles className="w-4 h-4" />
-          <span>AI에게 변경을 요청해 보세요</span>
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs font-extrabold text-pri">
+          <div className="flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>AI에게 변경을 요청해 보세요</span>
+          </div>
+          <AgentReplySource source={aiReply?.source} />
         </div>
         <form onSubmit={handleAiModify} className="flex gap-2">
           <input
@@ -285,7 +292,7 @@ export const Step05SimulatePage: React.FC = () => {
             value={aiRequest}
             onChange={(e) => setAiRequest(e.target.value)}
             disabled={busy}
-            placeholder="예) 커피 모임을 두 번 더 하고 싶어요"
+            placeholder="예) 정보처리기사 자격증 추가해 줘"
             className="touch-btn flex-1 px-3 py-2.5 rounded-xl border border-line bg-white text-xs text-ink"
           />
           <button
@@ -299,7 +306,6 @@ export const Step05SimulatePage: React.FC = () => {
         {aiReply && (
           <div className="mt-2.5 text-xs text-trust bg-mint border border-trust/25 rounded-xl px-3 py-2 font-semibold">
             <p>🤖 {aiReply.text}</p>
-            <AgentReplySource source={aiReply.source} />
           </div>
         )}
       </section>
@@ -307,7 +313,7 @@ export const Step05SimulatePage: React.FC = () => {
       <ConfirmModal
         open={confirmOpen}
         title={`조합 ${activePlanIndex + 1}로 확정하시겠습니까?`}
-        description="확정하면 온톨로지 규정 체크리스트(R4 검수·R6 사전승인·R7 사각지대)와 정책 원문 근거가 포함된 모의 이용계획서를 만들어 드려요."
+        description="지원받기 전에 확인할 일과 참고한 안내를 담은 모의 이용계획서를 만들어요."
         confirmLabel="모의계획서 만들기"
         loading={finalizing}
         onCancel={() => setConfirmOpen(false)}

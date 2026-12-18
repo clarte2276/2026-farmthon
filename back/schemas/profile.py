@@ -6,6 +6,8 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from agent.plan_rules import DEFAULT_MONTHS, MAX_PLAN_MONTHS
+
 
 class ProfileUpdateRequest(BaseModel):
     writer_role: str = Field(default="본인", max_length=40)
@@ -30,8 +32,8 @@ class VoucherSelectionItem(BaseModel):
 
 class BudgetUpdateRequest(BaseModel):
     vouchers: List[VoucherSelectionItem] = Field(default_factory=list, max_length=4)
-    conversion_ratio: int = Field(default=20, ge=10, le=20)
-    months: int = Field(default=6, ge=1, le=24)
+    conversion_ratio: Literal[20] = 20  # older clients may still send the fixed value
+    months: int = Field(default=DEFAULT_MONTHS, ge=1, le=MAX_PLAN_MONTHS)
     target_budget: Optional[int] = Field(default=None, ge=0, le=999_999_999_999)
     target_pct: Optional[int] = Field(default=None, ge=10, le=100)
 

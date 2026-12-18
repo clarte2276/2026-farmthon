@@ -1,8 +1,9 @@
 import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Home } from "lucide-react";
+import { Home, Printer } from "lucide-react";
 import { ApiError, formatWon } from "../api/client";
 import { fetchSharedPlan } from "../api/planable";
+import { PlanExpenses } from "../components/common/PlanExpenses";
 import { MobileShell } from "../components/layout/MobileShell";
 import { usePlanStore } from "../store/usePlanStore";
 
@@ -36,13 +37,20 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
     <MobileShell
       hideProgress
       footer={
-        <button
-          type="button"
-          onClick={onGoHome}
-          className="touch-btn w-full rounded-xl bg-pri text-white font-extrabold text-sm inline-flex items-center justify-center gap-1.5"
-        >
-          <Home className="w-4 h-4" /> 나도 모의계획 세워 보기
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="touch-btn flex-1 rounded-xl bg-pri text-white font-extrabold text-sm inline-flex items-center justify-center gap-1.5"
+          >
+            <Home className="h-4 w-4 shrink-0" /> 나도 모의계획 세워 보기
+          </button>
+          {plan && (
+            <button type="button" onClick={() => window.print()} className="touch-btn flex items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-bold">
+              <Printer className="h-4 w-4" /> 인쇄/PDF
+            </button>
+          )}
+        </div>
       }
     >
       {query.isLoading ? (
@@ -70,18 +78,8 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
               {snap.budget?.months || 6}개월 모의계획
             </p>
 
-            <div className="mt-4 pt-3 border-t border-line space-y-2 text-xs">
-              {(plan.items || [])
-                .filter((it) => it.count > 0)
-                .map((it, idx) => (
-                  <div key={idx} className="flex justify-between">
-                    <span className="font-bold text-ink">
-                      {it.title} ({it.count}
-                      {it.unit_label})
-                    </span>
-                    <span className="font-extrabold text-ink">{formatWon(it.unit_price * it.count)}</span>
-                  </div>
-                ))}
+            <div className="mt-4 border-t border-line pt-3">
+              <PlanExpenses items={plan.items} />
             </div>
 
             <div className="mt-3 pt-3 border-t border-line space-y-1 text-xs">

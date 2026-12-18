@@ -9,11 +9,12 @@ import pytest
 from agent.config import build_runnable_config, get_openrouter_api_key, has_valid_openrouter_key, is_langsmith_enabled
 from agent.graph import build_planable_graph, get_graph_mermaid
 from agent.llm_quota import OpenRouterQuotaExceeded, reserve_openrouter_call
-from agent.nodes.candidate_recommender import candidate_recommender_node, ontology_enricher_node
+from agent.nodes.candidate_recommender import ACTIVITY_CATALOG, candidate_recommender_node, ontology_enricher_node
 from agent.nodes.plan_composer import plan_composer_node
 from agent.nodes.plan_modifier import plan_modifier_node
 from agent.ontology_store import get_ontology_store, normalize_disability_code
-from agent.state import CandidateItemSchema, CandidateListOutput, ComposedPlansOutput
+from agent.plan_rules import count_kind, limit_counts
+from agent.state import CandidateSelectionOutput, PlanNotesOutput
 from agent.tools import calculate_personal_budget, search_assistive_devices
 
 
@@ -327,44 +328,19 @@ def test_candidate_recommender_drops_hallucinated_ontology_items():
     enriched = ontology_enricher_node(base_state)
     state = {**base_state, **enriched}
 
-    fake_out = CandidateListOutput(
-        candidates=[
-            CandidateItemSchema(
-                id="act_cert", title="가짜 제목", category="활동", source_type="activity", description="가짜 지원", unit_price=0,
-            ),
-            CandidateItemSchema(
-                id="dev_masked_as_activity", title="가짜 기기", category="활동", source_type="activity", description="없는 기기", unit_price=0,
-            ),
-            CandidateItemSchema(
-                id="act_new", title="실습 모임", category="활동", source_type="activity", description="모의 활동", unit_price=100,
-                ontology_badges=["가짜 R5 배지"], policy_citation={"chunk_id": "fake"},
-            ),
-            CandidateItemSchema(
-                id="dev_HALLUCINATED_9999",
-                title="가짜 로봇 휠체어",
-                category="보조기기",
-                source_type="assistive_device",
-                description="없는 기기",
-                unit_price=100,
-                device_id="HALLUCINATED_9999",
-            ),
-            CandidateItemSchema(
-                id="svc_HALLUCINATED_8888",
-                title="가짜 복지서비스",
-                category="복지서비스",
-                source_type="welfare_service",
-                description="없는 서비스",
-                unit_price=0,
-                service_id="HALLUCINATED_8888",
-            ),
-        ]
-    )
+    fake_out = CandidateSelectionOutput(candidate_ids=[
+        "act_cert", "act_cert", "dev_masked_as_activity", "act_phone_booking", "act_waiting_place",
+        "dev_HALLUCINATED_9999", "svc_HALLUCINATED_8888",
+    ])
+    fake_catalog = [*ACTIVITY_CATALOG, {**ACTIVITY_CATALOG[0],
+                                    "id": "act_phone_booking", "title": "전화로 차량 예약 준비하기", "unit_price": 0}]
     mock_llm = MagicMock()
     mock_llm.with_structured_output.return_value.invoke.return_value = fake_out
 
     with (
         patch("agent.nodes.candidate_recommender.has_valid_openrouter_key", return_value=True),
         patch("agent.nodes.candidate_recommender.get_openrouter_llm", return_value=mock_llm),
+        patch("agent.nodes.candidate_recommender.ACTIVITY_CATALOG", fake_catalog),
     ):
         res = candidate_recommender_node(state)
     candidates = {c["id"]: c for c in res["candidates"]}
@@ -372,40 +348,44 @@ def test_candidate_recommender_drops_hallucinated_ontology_items():
     assert "svc_HALLUCINATED_8888" not in candidates
     assert "dev_masked_as_activity" not in candidates
     assert candidates["act_cert"]["unit_price"] == 33500
-    assert candidates["act_cert"]["description"] != "가짜 지원"
-    assert candidates["act_new"]["ontology_badges"] == [] and candidates["act_new"]["policy_citation"] is None
-    assert len(candidates) >= 6
+    assert "act_phone_booking" not in candidates and "act_waiting_place" not in candidates
+    assert all(c["source_type"] in {"assistive_device", "welfare_service"}
+               for c in candidates.values() if c["unit_price"] == 0)
+    assert res["response_source"] == "openrouter"
+    assert len(candidates) == len(res["candidates"]) >= 6
 
 
-def test_composer_only_uses_selected_items_and_enforces_light_cap():
-    selected = {"id": "chosen", "title": "선택 활동", "source_type": "activity", "unit_price": 100}
-    other = {**selected, "id": "other"}
-    item = {"candidate_id": "chosen", "title": "잘못된 이름", "source_type": "activity", "unit_price": 1, "count": 2}
+def test_composer_leaves_money_and_caps_classes_trials_and_linked_transport():
+    selected = ["act_cert", "act_sport", "act_badminton", "act_culture", "act_move"]
+    candidates = [{**c, "source_type": "activity"} for c in ACTIVITY_CATALOG]
+    state = {"candidates": candidates, "selected_candidate_ids": selected,
+             "budget": {"target_budget": 5_000_000, "months": 6}}
+    baseline = plan_composer_node(state)["plans"]
     mock_llm = MagicMock()
-    invoke = mock_llm.with_structured_output.return_value.invoke
-    state = {
-        "candidates": [selected, other],
-        "selected_candidate_ids": ["chosen"],
-        "budget": {"target_budget": 1_000},
-    }
-
+    mock_llm.with_structured_output.return_value.invoke.return_value = PlanNotesOutput(
+        notes=["무조건 77회 참여하세요.", "관심 있는 활동을 차근차근 배워요.", "일흔일곱 번 참여하세요."]
+    )
     with (
         patch("agent.nodes.plan_composer.has_valid_openrouter_key", return_value=True),
         patch("agent.nodes.plan_composer.get_openrouter_llm", return_value=mock_llm),
     ):
-        for light_count in (2, 7):
-            invoke.return_value = ComposedPlansOutput(plans=[
-                {"name": "LLM", "strategy": strategy, "description": "", "items": [
-                    {**item, "count": light_count if strategy == "light" else 2}, item, {**item, "candidate_id": "other"},
-                ]}
-                for strategy in ("balanced", "focused", "light")
-            ])
-            plans = plan_composer_node(state)["plans"]
-            assert len(plans) == 3
-            for p in plans:
-                assert [(it["candidate_id"], it["title"], it["unit_price"]) for it in p["items"]] == [("chosen", "선택 활동", 100)]
-            assert plans[2]["total_cost"] <= 600
-            assert (plans[2]["name"] == "LLM") is (light_count == 2)
+        result = plan_composer_node(state)
+    assert result["response_source"] == "openrouter"
+    assert len(result["plans"]) == 3
+    for plan, original in zip(result["plans"], baseline):
+        assert plan["items"] == original["items"]
+        items = plan["items"]
+        assert [i["candidate_id"] for i in items] == selected
+        assert items[0]["count"] <= 24 and items[1]["count"] <= 48
+        assert sum(i["count"] for i in items if count_kind(i) == "experience") <= 2
+        assert items[-1]["count"] <= sum(i["count"] for i in items[:-1])
+        assert plan["remaining_budget"] > 3_000_000
+        assert all("77회" not in desc and "일흔일곱" not in desc for desc in plan["expected_changes"])
+    small = plan_composer_node({**state, "budget": {"target_budget": 100_000, "months": 1}})["plans"]
+    assert small[2]["total_cost"] <= 60_000
+    transport = [{"title": "외출 이동 지원", "unit_label": "외출", "count": 100},
+                 {"title": "장애인 콜택시", "unit_label": "회", "count": 100}]
+    assert limit_counts(transport, 6) == [0, 0]
 
 
 def test_modifier_handles_quantities_ordinals_and_zero_budget():
@@ -417,8 +397,9 @@ def test_modifier_handles_quantities_ordinals_and_zero_budget():
     result = plan_modifier_node({**state, "modification_request": "두 번째 항목을 10회로 바꿔줘"})
     assert result["current_counts"] == [1, 10]
     assert result["plans"][0]["last_changed_indices"] == [1]
-    result = plan_modifier_node({**state, "modification_request": "두 번 더 늘려줘"})
+    result = plan_modifier_node({**state, "modification_request": "첫 번째 항목 두 번 더 늘려줘"})
     assert result["current_counts"] == [3, 2]
+    assert plan_modifier_node({**state, "modification_request": "두 번 더 늘려줘"})["current_counts"] == [1, 2]
     result = plan_modifier_node({
         **state, "current_counts": [10**9, 10**9], "modification_request": "예산에 맞춰줘",
     })

@@ -52,8 +52,8 @@ def profile_validator_node(state: PlanableAgentState) -> Dict[str, Any]:
             warnings.append({
                 "code": "R3_MODERATE_GAP",
                 "level": "info",
-                "title": "지역 인프라 개선 필요(C등급 · R3)",
-                "message": "이동 접근성을 고려해 이동지원이나 방문·비대면 활동을 함께 추천해 드릴게요.",
+                "title": "이동이 어렵다면 다른 방법도 있어요",
+                "message": "이동을 도와주는 곳이나 집에서 참여할 수 있는 활동도 살펴볼게요.",
             })
 
     # 2. Disability & Coverage Gap lookup (R7)
@@ -77,8 +77,8 @@ def profile_validator_node(state: PlanableAgentState) -> Dict[str, Any]:
         warnings.append({
             "code": "R7_COVERAGE_GAP",
             "level": "warning",
-            "title": f"건보 보조기기 급여 사각지대 안내 ({names} · R7)",
-            "message": "선택하신 장애유형은 건강보험 보조기기 급여 매핑이 0건인 사각지대예요. 고용공단·복지부 교부 채널 보조기기를 우선 추천해 드릴게요.",
+            "title": "이 장애유형은 건강보험 보조기기 지원이 없어요",
+            "message": f"{names}은(는) 한국장애인고용공단이나 보건복지부의 보조기기 지원을 알아보세요.",
         })
 
     # 3. Pilot Region Beneficiary inference (R8)
@@ -128,10 +128,10 @@ def profile_validator_node(state: PlanableAgentState) -> Dict[str, Any]:
     parts: List[str] = []
     if region_res.get("found"):
         reg = region_res["region"]
-        pilot_msg = "2026 개인예산제 시범지역이에요(R1)." if is_pilot_r1 else "시범지역은 아니지만 모의계획을 미리 세워 볼 수 있어요."
+        pilot_msg = "2026 개인예산제 시범지역이에요." if is_pilot_r1 else "시범지역은 아니지만 모의계획을 미리 세워 볼 수 있어요."
         parts.append(f"{reg['korean_name']} 정보를 확인했어요. {pilot_msg}")
     if gap_types:
-        parts.append("보조기기 건강보험 사각지대 유형(R7)에 해당해 고용공단·복지부 지원 기기를 우선 살펴볼게요.")
+        parts.append("건강보험 보조기기 지원이 없어서 다른 지원 제도를 살펴볼게요.")
 
     return {
         "ontology_context": existing_ctx,

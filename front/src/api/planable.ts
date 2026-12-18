@@ -3,10 +3,8 @@ import { apiFetch, streamSSE } from "./client";
 export interface PolicyCitation {
   chunk_id?: string;
   program_name?: string;
-  source_file?: string;
-  page_num?: string;
-  section_title?: string;
-  excerpt?: string;
+  page_num?: string | null;
+  summary?: string;
 }
 
 export interface CandidateItem {
@@ -15,7 +13,7 @@ export interface CandidateItem {
   category: string;
   source_type: "activity" | "assistive_device" | "welfare_service";
   description: string;
-  unit_price: number;
+  unit_price: number | null;
   unit_label: string;
   schedule_hint?: string;
   expected_gain?: string;
@@ -30,10 +28,12 @@ export interface PlanItem {
   candidate_id: string;
   title: string;
   source_type: "activity" | "assistive_device" | "welfare_service";
-  unit_price: number;
+  unit_price: number | null;
   count: number;
   unit_label: string;
   ontology_badges: string[];
+  max_count?: number;
+  count_kind?: "regular" | "experience" | "mobility" | "single";
 }
 
 export interface PlanOption {

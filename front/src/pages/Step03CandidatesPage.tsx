@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, RefreshCw, X } from "lucide-react";
-import { formatWon } from "../api/client";
 import {
   getSession,
   streamRecommendCandidates,
@@ -10,9 +9,11 @@ import {
 } from "../api/planable";
 import { AgentReplySource } from "../components/common/AgentReplySource";
 import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
+import { Ontori } from "../components/common/Ontori";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
+import { citationLabel, unitCostLabel } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 const TABS: { id: "all" | CandidateItem["source_type"]; label: string }[] = [
@@ -41,7 +42,7 @@ export const Step03CandidatesPage: React.FC = () => {
   const [citationModal, setCitationModal] = useState<PolicyCitation | null>(null);
   const [progressSteps, setProgressSteps] = useState<ProgressStepItem[]>([
     { step: 1, label: "이야기 내용 살펴보기", status: "pending" },
-    { step: 2, label: "온톨로지·정책 근거에서 관련 활동·기기 찾기", status: "pending" },
+    { step: 2, label: "이야기에 맞는 활동과 지원 찾아보기", status: "pending" },
     { step: 3, label: "후보 정리하기", status: "pending" },
   ]);
 
@@ -55,7 +56,7 @@ export const Step03CandidatesPage: React.FC = () => {
     setErrorMsg(null);
     setProgressSteps([
       { step: 1, label: "이야기 내용 살펴보기", status: "active" },
-      { step: 2, label: "온톨로지·정책 근거에서 관련 활동·기기 찾기", status: "pending" },
+      { step: 2, label: "이야기에 맞는 활동과 지원 찾아보기", status: "pending" },
       { step: 3, label: "후보 정리하기", status: "pending" },
     ]);
 
@@ -142,15 +143,14 @@ export const Step03CandidatesPage: React.FC = () => {
         stepCode="03"
         stepLabel="활동·지원 후보 선택"
         title="하고 싶은 활동을 골라 주세요"
-        subtitle="온톨로지(R4·R5·R6·R7)와 정책 원문 근거가 함께 표시돼요."
+        subtitle="하고 싶은 활동과 필요한 도움을 골라 보세요."
         onBack={loading ? undefined : () => setStep("2")}
       />
 
-      <AgentReplySource source={source} />
       {loading ? (
         <LoadingSteps
           title="맞춤 후보를 찾고 있어요"
-          subtitle="비전 이야기와 온톨로지·정책 데이터를 연결해 정리 중이에요."
+          subtitle="말씀하신 내용에 맞는 활동과 도움을 살펴보고 있어요."
           steps={progressSteps}
         />
       ) : errorMsg ? (
@@ -166,6 +166,10 @@ export const Step03CandidatesPage: React.FC = () => {
         </div>
       ) : (
         <>
+          <div className="no-print mb-2 flex items-center gap-2">
+            <Ontori pose="idea" className="h-12 w-10 shrink-0" />
+            <AgentReplySource source={source} />
+          </div>
           {/* Filter tabs & refresh */}
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
@@ -240,9 +244,7 @@ export const Step03CandidatesPage: React.FC = () => {
                   {/* Price + Policy Citation chip */}
                   <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-black/10 pl-7 text-xs">
                     <span className="font-extrabold text-pri">
-                      {c.unit_price === 0
-                        ? "본인부담 0원 / 공적연계"
-                        : `${c.unit_label}당 ${formatWon(c.unit_price)}`}
+                      {unitCostLabel(c)}
                     </span>
 
                     {c.policy_citation && (
@@ -274,13 +276,13 @@ export const Step03CandidatesPage: React.FC = () => {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="정책 원문 RAG 근거"
+            aria-label="참고한 사업 안내"
             className="w-full max-w-[440px] bg-white rounded-t-2xl p-5 safe-bottom shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-extrabold text-trust bg-mint px-2.5 py-1 rounded-full">
-                정책 원문 RAG 근거
+                참고한 사업 안내
               </span>
               <button
                 type="button"
@@ -292,13 +294,11 @@ export const Step03CandidatesPage: React.FC = () => {
               </button>
             </div>
             <h3 className="text-sm font-extrabold text-ink">
-              {citationModal.program_name} · p.{citationModal.page_num}
+              {citationLabel(citationModal)}
             </h3>
-            <p className="text-xs font-bold text-pri mt-1">{citationModal.section_title}</p>
             <p className="text-xs text-ink/80 bg-canvas border border-line rounded-xl p-3 mt-2.5 leading-relaxed">
-              {citationModal.excerpt}...
+              {citationModal.summary}
             </p>
-            <p className="text-[11px] text-muted mt-2">출처 파일: {citationModal.source_file}</p>
           </div>
         </div>
       )}

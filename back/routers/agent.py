@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent.graph import get_graph_mermaid
+from agent.plan_rules import apply_counts, limit_counts, plan_months, total_cost, update_totals
 from agent.tools import get_target_budget
 from back.config import settings
 from back.database import AsyncSessionLocal, get_db
@@ -23,6 +24,7 @@ from back.routers.sessions import clear_confirmation, clear_plans, get_session_o
 from back.schemas.plan import ComposePlansRequest, FinalizePlanRequest, ModifyPlanRequest
 from back.schemas.vision import VisionChatRequest
 from back.services.agent_runner import check_rate_limit, run_agent_stage, sse_event
+from back.services.plan_view import item_view, plan_view, usable_candidates
 from back.session_access import require_session_write_access, session_expires_at
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
@@ -153,7 +155,7 @@ async def recommend_candidates(
         await db.commit()
         return {
             "session_id": sess.id,
-            "candidates": candidates,
+            "candidates": [item_view(c) for c in candidates],
             "policy_citations": out.get("policy_citations") or [],
             "assistant_reply": out.get("assistant_reply", ""),
             "response_source": out.get("response_source", "local_rules"),
@@ -164,7 +166,7 @@ async def recommend_candidates(
             yield sse_event("progress", {"step": 1, "label": "이야기 내용 살펴보기", "status": "active"})
             await asyncio.sleep(0.15)
             yield sse_event("progress", {"step": 1, "label": "이야기 내용 살펴보기", "status": "done"})
-            yield sse_event("progress", {"step": 2, "label": "온톨로지·정책 근거에서 관련 활동·기기 찾기", "status": "active"})
+            yield sse_event("progress", {"step": 2, "label": "이야기에 맞는 활동과 지원 찾아보기", "status": "active"})
 
             async with AsyncSessionLocal() as bg_db:
                 bg_sess = await get_session_or_404(bg_db, session_id)
@@ -172,7 +174,7 @@ async def recommend_candidates(
                 candidates = out.get("candidates") or []
                 citations = out.get("policy_citations") or []
 
-                yield sse_event("progress", {"step": 2, "label": "온톨로지·정책 근거에서 관련 활동·기기 찾기", "status": "done"})
+                yield sse_event("progress", {"step": 2, "label": "이야기에 맞는 활동과 지원 찾아보기", "status": "done"})
                 yield sse_event("progress", {"step": 3, "label": "후보 정리하기", "status": "active"})
                 await asyncio.sleep(0.12)
 
@@ -184,7 +186,7 @@ async def recommend_candidates(
                     "result",
                     {
                         "session_id": bg_sess.id,
-                        "candidates": candidates,
+                        "candidates": [item_view(c) for c in candidates],
                         "policy_citations": citations,
                         "assistant_reply": out.get("assistant_reply", ""),
                         "response_source": out.get("response_source", "local_rules"),
@@ -217,7 +219,7 @@ async def compose_plans(
     sess = await get_session_or_404(db, session_id)
     check_rate_limit(session_id)
     ids = payload.selected_candidate_ids
-    available_ids = {c["id"] for c in _loads(sess.candidates_json, [])}
+    available_ids = {c["id"] for c in usable_candidates(_loads(sess.candidates_json, []))}
     if len(ids) != len(set(ids)) or not set(ids) <= available_ids:
         raise HTTPException(422, detail={"error_code": "INVALID_CANDIDATES", "message": "현재 후보에서 중복 없이 선택해 주세요."})
 
@@ -284,12 +286,13 @@ async def modify_plan(
     sess.current_step = 5
     await db.commit()
 
-    active = updated_plans[payload.active_plan_index]
+    views = [plan_view(p, _loads(sess.budget_json, {})) for p in updated_plans]
+    active = views[payload.active_plan_index]
     return {
         "session_id": sess.id,
         "active_plan_index": payload.active_plan_index,
         "plan": active,
-        "plans": updated_plans,
+        "plans": views,
         "budget_valid": bool(out.get("budget_valid", True)),
         "budget_overflow_amount": int(out.get("budget_overflow_amount") or 0),
         "warnings": out.get("warnings") or [],
@@ -317,19 +320,19 @@ async def finalize_plan(
 
     active = plans[payload.active_plan_index]
     items = active.get("items") or []
-    if payload.final_counts is not None:
-        if len(payload.final_counts) != len(items):
-            raise HTTPException(
-                status_code=400,
-                detail={"error_code": "COUNT_MISMATCH", "message": "항목 횟수 개수가 일치하지 않습니다."},
-            )
-        for i, cnt in enumerate(payload.final_counts):
-            items[i]["count"] = cnt
+    if payload.final_counts is not None and len(payload.final_counts) != len(items):
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "COUNT_MISMATCH", "message": "항목 횟수 개수가 일치하지 않습니다."},
+        )
 
     budget = _loads(sess.budget_json, {})
+    months = plan_months(budget)
     target_budget = get_target_budget(budget)
-    total_cost = sum(int(it.get("unit_price", 0)) * int(it.get("count", 0)) for it in items)
-    remaining = target_budget - total_cost
+    allowed = limit_counts(items, months, payload.final_counts)
+    requested = payload.final_counts if payload.final_counts is not None else allowed
+    requested_cost = total_cost([{**item, "count": count} for item, count in zip(items, requested)])
+    remaining = target_budget - requested_cost
 
     if remaining < 0:
         overflow = abs(remaining)
@@ -340,15 +343,18 @@ async def finalize_plan(
                 "message": f"예산을 {overflow:,}원 초과했습니다. 횟수를 줄인 뒤 다시 확정해 주세요.",
                 "detail": {
                     "target_budget": target_budget,
-                    "total_cost": total_cost,
+                    "total_cost": requested_cost,
                     "overflow_amount": overflow,
                 },
             },
         )
 
-    active["total_cost"] = total_cost
-    active["remaining_budget"] = remaining
-    active["usage_pct"] = round((total_cost / target_budget) * 100, 1) if target_budget > 0 else 0.0
+    if allowed != requested:
+        raise HTTPException(422, detail={
+            "error_code": "COUNT_LIMIT", "message": "활동별로 정해진 횟수나 이동 횟수를 넘었어요. 횟수를 줄여 주세요.",
+        })
+    apply_counts(items, months, allowed)
+    update_totals(active, target_budget)
     plans[payload.active_plan_index] = active
     sess.plans_json = json.dumps(plans, ensure_ascii=False)
     sess.active_plan_index = payload.active_plan_index

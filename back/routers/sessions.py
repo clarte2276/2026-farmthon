@@ -12,10 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from agent.ontology_store import get_ontology_store, normalize_disability_code
+from agent.presentation import checklist_for_display, citation_for_display, plain_text
 from back.database import get_db
 from back.models.session import ChatMessage, PlanSession
 from back.schemas.profile import BudgetUpdateRequest, ProfileUpdateRequest, SessionStateResponse
 from back.services.agent_runner import run_agent_stage, session_to_profile_dict
+from back.services.plan_view import item_view, plan_view, usable_candidates
 from back.services.voucher_calc import calculate_budget_from_request, compute_age, get_eligible_vouchers
 from back.session_access import (
     get_cookie_session_id,
@@ -52,7 +54,7 @@ def serialize_session(sess: PlanSession) -> SessionStateResponse:
             "id": m.id,
             "step": m.step,
             "role": m.role,
-            "content": m.content,
+            "content": plain_text(m.content) if m.role == "assistant" else m.content,
             "metadata": _loads(m.metadata_json, {}),
             "created_at": m.created_at.isoformat() if m.created_at else None,
         }
@@ -65,15 +67,16 @@ def serialize_session(sess: PlanSession) -> SessionStateResponse:
         profile=profile,
         budget=budget,
         ontology_context=_loads(sess.ontology_context_json, {}),
-        warnings=_loads(sess.warnings_json, []),
+        warnings=[{**w, "title": plain_text(w.get("title")), "message": plain_text(w.get("message"))}
+                  for w in _loads(sess.warnings_json, [])],
         vision_summary=_loads(sess.vision_summary_json, {}),
         chat_messages=msgs,
-        candidates=_loads(sess.candidates_json, []),
+        candidates=[item_view(c) for c in usable_candidates(_loads(sess.candidates_json, []))],
         selected_candidate_ids=_loads(sess.selected_candidate_ids_json, []),
-        plans=_loads(sess.plans_json, []),
+        plans=[plan_view(p, budget) for p in _loads(sess.plans_json, [])],
         active_plan_index=sess.active_plan_index,
-        policy_checklist=_loads(sess.policy_checklist_json, []),
-        policy_citations=_loads(sess.policy_citations_json, []),
+        policy_checklist=checklist_for_display(_loads(sess.policy_checklist_json, [])),
+        policy_citations=[citation_for_display(c) for c in _loads(sess.policy_citations_json, [])],
         share_code=sess.share_code,
     )
 
@@ -202,7 +205,6 @@ async def update_profile(
     if "total_limit" in budget:
         recalc = calculate_budget_from_request(
             vouchers=budget.get("vouchers", []),
-            conversion_ratio=budget.get("conversion_ratio", 20),
             months=budget.get("months", 6),
             target_budget=0 if budget.get("target_budget") == 0 else None,
             target_pct=budget.get("target_pct"),
@@ -237,7 +239,6 @@ async def update_budget(
 
     calc = calculate_budget_from_request(
         vouchers=[v.model_dump() for v in payload.vouchers],
-        conversion_ratio=payload.conversion_ratio,
         months=payload.months,
         target_budget=payload.target_budget,
         target_pct=payload.target_pct,

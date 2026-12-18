@@ -75,6 +75,23 @@ html[data-big="true"] .touch-btn {
   scrollbar-width: none;
 }
 
+.ontori-frames img {
+  opacity: 0;
+  animation: ontori-frame 1.2s steps(1, end) infinite;
+}
+.ontori-frames img:nth-child(2) { animation-delay: .3s; }
+.ontori-frames img:nth-child(3) { animation-delay: .6s; }
+.ontori-frames img:nth-child(4) { animation-delay: .9s; }
+@keyframes ontori-frame {
+  0% { opacity: 1; }
+  25%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ontori-frames img { animation: none; }
+  .ontori-frames img:first-child { opacity: 1; }
+  .ontori-frames img:not(:first-child) { display: none; }
+}
+
 @media print {
   body {
     background: #fff !important;
@@ -82,6 +99,7 @@ html[data-big="true"] .touch-btn {
   .no-print {
     display: none !important;
   }
+  .print-keep { break-inside: avoid; }
   .mobile-shell {
     max-width: 100% !important;
     box-shadow: none !important;

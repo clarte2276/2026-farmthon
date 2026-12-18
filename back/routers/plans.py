@@ -10,10 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent.ontology_store import get_ontology_store
+from agent.presentation import checklist_for_display, citation_for_display, plain_text
 from agent.tools import get_target_budget
 from back.database import get_db
 from back.models.session import SharedPlan
 from back.routers.sessions import get_session_or_404
+from back.services.plan_view import plan_view
 from back.services.voucher_calc import KST
 from back.session_access import require_session_access
 
@@ -46,8 +48,13 @@ def public_plan_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {
         "budget": pick(snapshot.get("budget") or {}, "months", "target_budget", "total_limit"),
         "plan": {
-            **pick(plan, "name", "total_cost", "remaining_budget"),
-            "items": [pick(item, "title", "count", "unit_label", "unit_price") for item in plan.get("items", [])],
+            **pick(plan, "total_cost", "remaining_budget"),
+            "name": plain_text(plan.get("name")) or "선택 조합",
+            "items": [
+                {**pick(item, "count", "unit_price"), "title": plain_text(item.get("title")),
+                 "unit_label": plain_text(item.get("unit_label")) or "회"}
+                for item in plan.get("items", [])
+            ],
         } if plan else None,
     }
 
@@ -92,10 +99,11 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
             detail={"error_code": "PLAN_NOT_READY", "message": "내보낼 계획이 아직 확정되지 않았습니다."},
         )
     idx = min(sess.active_plan_index, len(plans) - 1)
-    plan = plans[idx]
     budget = _loads(sess.budget_json, {})
+    plan = plan_view(plans[idx], budget)
     onto = _loads(sess.ontology_context_json, {})
-    checklist = _loads(sess.policy_checklist_json, [])
+    checklist = checklist_for_display(_loads(sess.policy_checklist_json, []))
+    citations = [citation_for_display(c) for c in _loads(sess.policy_citations_json, [])]
 
     sec_codes = _loads(sess.secondary_disabilities_json, [])
     dis_names: List[str] = []
@@ -133,17 +141,20 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
         f"복지관: {sess.welfare_center or '미등록'}",
         f"등록 장애: {dis_name} ({sess.severity})",
         f"바우처: {voucher_txt}",
-        f"계획 기간: {budget.get('months', 6)}개월 (전환 비율 {budget.get('conversion_ratio', 20)}%)",
+        f"계획 기간: {budget.get('months', 6)}개월",
         "",
         "[이용 예정 항목]",
     ]
+    pending_cost = False
     for it in plan.get("items", []):
         cnt = int(it.get("count", 0))
         if cnt <= 0:
             continue
-        sub = int(it.get("unit_price", 0)) * cnt
+        price = it.get("unit_price")
+        pending_cost |= price is None
+        label = "비용 확인 필요" if price is None else _won(price * cnt)
         badges = f" ({', '.join(it.get('ontology_badges') or [])})" if it.get("ontology_badges") else ""
-        lines.append(f"- {it.get('title')} {cnt}{it.get('unit_label', '회')} : {_won(sub)}{badges}")
+        lines.append(f"- {it.get('title')} {cnt}{it.get('unit_label', '회')}: {label}{badges}")
 
     target_budget = get_target_budget(budget)
     total_limit = int(budget.get("total_limit", target_budget))
@@ -151,15 +162,22 @@ async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
     lines.extend([
         "",
         f"총 사용 예정: {_won(total_cost)}",
-        f"전환 한도: {_won(total_limit)} / 희망 예산: {_won(target_budget)}",
+        f"총 한도: {_won(total_limit)} / 희망 예산: {_won(target_budget)}",
         f"남은 예산: {_won(target_budget - total_cost)}",
     ])
 
+    if pending_cost:
+        lines.append("비용을 확인하지 못한 항목은 총 사용 예정 금액과 남은 예산 계산에 넣지 않았어요.")
     if checklist:
-        lines.append("")
-        lines.append("[온톨로지 규정 체크리스트]")
-        for item in checklist[:5]:
-            lines.append(f"- {item.get('title')}: {item.get('detail')}")
+        lines.extend(["", "[지원받기 전에 확인할 일]"])
+        for item in checklist:
+            lines.append(f"- {item['title']}")
+            lines.extend(f"  • {note}" for note in item["detail"].splitlines())
+    if citations:
+        lines.extend(["", "[참고 정책·지침 원문 출처]"])
+        for citation in citations:
+            page = f" · {citation['page_num']}쪽" if citation["page_num"] else ""
+            lines.append(f"- {citation['program_name']}{page}: {citation['summary']}")
 
     lines.extend(["", "※ 모의계획이며 실제 신청이 아닙니다."])
     text = "\n".join(lines)

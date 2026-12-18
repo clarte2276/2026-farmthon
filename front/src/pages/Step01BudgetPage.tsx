@@ -16,6 +16,9 @@ interface VoucherDraft {
   manual_amount: string;
 }
 
+const PLAN_MONTHS = [1, 2, 3, 4, 5, 6];
+const CONVERSION_RATIO = 20;
+const BUDGET_AMOUNT = "text-lg font-black";
 const EMPTY_ELIGIBILITY: NonNullable<SessionState["budget"]["eligibility"]> = {};
 
 const DEFAULT_VOUCHERS: VoucherDraft[] = [
@@ -54,8 +57,7 @@ export const Step01BudgetPage: React.FC = () => {
     });
   });
 
-  const [months, setMonths] = useState<number>(session?.budget?.months || 6);
-  const [ratio, setRatio] = useState<number>(session?.budget?.conversion_ratio || 20);
+  const [months, setMonths] = useState(() => Math.min(6, Math.max(1, session?.budget?.months || 6)));
   const [targetPct, setTargetPct] = useState<number>(() => {
     if (session?.budget?.target_pct) return session.budget.target_pct;
     const lim = session?.budget?.total_limit || 0;
@@ -106,7 +108,7 @@ export const Step01BudgetPage: React.FC = () => {
     return sum;
   }, [vouchers, vMeta.data, eligibility]);
 
-  const monthlyLimit = Math.floor(monthlyVoucherTotal * ratio / 100);
+  const monthlyLimit = Math.floor(monthlyVoucherTotal * CONVERSION_RATIO / 100);
   const totalLimit = monthlyLimit * months;
   const targetBudget = Math.floor(totalLimit * targetPct / 100);
 
@@ -118,7 +120,7 @@ export const Step01BudgetPage: React.FC = () => {
 
   useEffect(() => {
     setTtsText(
-      `1단계 예산과 목표. 이용 중인 바우처를 고르고 개인예산 전환 비율과 계획 기간을 정해요. 현재 한 달 전환액은 ${formatWon(monthlyLimit)}, ${months}개월 총 한도는 ${formatWon(totalLimit)}이에요.`,
+      `1단계 예산과 목표. 이용 중인 바우처를 고르고 계획 기간을 정해요. 현재 한 달 전환액은 ${formatWon(monthlyLimit)}, ${months}개월 총 한도는 ${formatWon(totalLimit)}이에요.`,
     );
   }, [monthlyLimit, months, totalLimit, setTtsText]);
 
@@ -140,7 +142,6 @@ export const Step01BudgetPage: React.FC = () => {
             mode: v.mode,
             manual_amount: v.manual_amount ? Number(v.manual_amount.replace(/[^0-9]/g, "")) : null,
           })),
-        conversion_ratio: ratio,
         months,
         target_pct: targetPct,
       };
@@ -188,7 +189,7 @@ export const Step01BudgetPage: React.FC = () => {
         stepCode="01"
         stepLabel="예산과 목표"
         title="예산과 목표를 정해요"
-        subtitle="이용 중인 4대 바우처 급여의 최대 20%를 개인예산으로 전환해 모의계획을 세워요."
+        subtitle="이용 중인 바우처와 계획 기간을 골라 쓸 수 있는 금액을 확인해요."
         onBack={() => setStep("1a")}
       />
 
@@ -425,63 +426,41 @@ export const Step01BudgetPage: React.FC = () => {
         </div>
       )}
 
-      {/* Period & Conversion Ratio */}
-      <section className="grid grid-cols-2 gap-3 mb-5">
-        <div>
-          <label className="block text-xs font-extrabold text-ink mb-2">계획 기간</label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {[3, 6, 12].map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMonths(m)}
-                className={`touch-btn rounded-xl border text-xs font-extrabold ${
-                  months === m ? "bg-peach border-acc text-pri" : "bg-white border-line text-ink"
-                }`}
-              >
-                {m}개월
-              </button>
-            ))}
-          </div>
+      <fieldset className="mb-5">
+        <legend className="mb-2 text-xs font-extrabold text-ink">계획 기간</legend>
+        <div className="grid grid-cols-3 gap-1.5">
+          {PLAN_MONTHS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={months === m}
+              onClick={() => setMonths(m)}
+              className={`touch-btn rounded-xl border text-xs font-extrabold ${
+                months === m ? "bg-peach border-acc text-pri" : "bg-white border-line text-ink"
+              }`}
+            >
+              {m}개월
+            </button>
+          ))}
         </div>
-
-        <div>
-          <label className="block text-xs font-extrabold text-ink mb-2">
-            전환 비율 ({ratio}%)
-          </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {[10, 15, 20].map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRatio(r)}
-                className={`touch-btn rounded-xl border text-xs font-extrabold ${
-                  ratio === r ? "bg-peach border-acc text-pri" : "bg-white border-line text-ink"
-                }`}
-              >
-                {r}%
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
+      </fieldset>
 
       {/* Peach Real-time Budget Summary Card */}
       <section className="rounded-2xl bg-peach border border-acc/30 p-4">
         <div className="flex justify-between items-baseline text-xs mb-1.5">
-          <span className="text-ink/70 font-semibold">한 달 전환액 ({ratio}%)</span>
+          <span className="text-ink/70 font-semibold">한 달 한도</span>
           <span className="text-sm font-extrabold text-ink">{formatWon(monthlyLimit)}</span>
         </div>
         <div className="flex justify-between items-baseline text-xs mb-3">
           <span className="text-ink/70 font-semibold">{months}개월 총 한도</span>
-          <span className="text-lg font-black text-pri">{formatWon(totalLimit)}</span>
+          <span className={`${BUDGET_AMOUNT} text-pri`}>{formatWon(totalLimit)}</span>
         </div>
 
         <div className="pt-3 border-t border-acc/25">
           <div className="flex justify-between items-baseline text-xs mb-1.5">
             <span className="font-extrabold text-ink">사용 희망 예산</span>
-            <span className="font-extrabold text-trust">
-              {formatWon(targetBudget)} ({targetPct}%)
+            <span className={`${BUDGET_AMOUNT} text-trust`}>
+              {formatWon(targetBudget)} <span className="text-xs font-bold">({targetPct}%)</span>
             </span>
           </div>
           <input

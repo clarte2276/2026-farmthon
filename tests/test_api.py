@@ -390,10 +390,52 @@ async def test_budget_rejects_duplicate_vouchers_and_respects_zero_limit(client:
     assert duplicate.status_code == 422
     assert duplicate.json()["error_code"] == "DUPLICATE_VOUCHER"
 
-    rounded = await client.put(f"{url}/budget", json={"vouchers": [{
-        "id": "activity", "mode": "manual", "manual_amount": 100,
-    }], "conversion_ratio": 11, "months": 1, "target_pct": 100})
-    assert rounded.json()["budget"]["target_budget"] == 11
+    voucher = {"id": "activity", "mode": "manual", "manual_amount": 104}
+    body = {"vouchers": [voucher], "months": 1, "target_pct": 100}
+    for months in range(1, 7):
+        res = await client.put(f"{url}/budget", json={**body, "months": months})
+        assert res.status_code == 200
+        budget = res.json()["budget"]
+        assert budget["conversion_ratio"] == 20
+        assert budget["target_budget"] == 20 * months
+    assert (await client.put(f"{url}/budget", json={**body, "conversion_ratio": 11})).status_code == 422
+    assert (await client.put(f"{url}/budget", json={**body, "months": 7})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_add_unpriced_activity_stays_separate_through_finalize_share_and_export(client: AsyncClient):
+    sid = (await client.post("/api/v1/sessions")).json()["session_id"]
+    draft = f"/api/v1/sessions/{sid}"
+    flow = f"/api/v1/agent/{sid}"
+    assert (await client.put(f"{draft}/profile", json={"sigungu_code": "11305", "birth_date": "1998-05-10", "primary_disability": "D13"})).status_code == 200
+    assert (await client.put(f"{draft}/budget", json={"vouchers": [{"id": "activity", "option": "10"}], "months": 2})).status_code == 200
+    await client.post(f"{flow}/vision/chat", json={"message": "바리스타 자격증을 준비하고 싶어요."})
+    await client.post(f"{flow}/candidates/recommend")
+    comp = await client.post(f"{flow}/plans/compose", json={"selected_candidate_ids": ["act_cert"]})
+    assert comp.status_code == 200
+    before = comp.json()["plans"][0]
+    modified = await client.post(f"{flow}/plans/modify", json={"request": "정보처리기사 자격증 추가해 줘"})
+    assert modified.status_code == 200
+    changed = modified.json()["plan"]
+    first, new = changed["items"]
+    assert first == before["items"][0]
+    assert new["title"] == "정보처리기사 자격증" and new["unit_price"] is None and new["count"] == 1
+    assert changed["total_cost"] == before["total_cost"]
+    assert "비용 확인" in modified.json()["assistant_reply"]
+    excess = await client.post(f"{flow}/plans/finalize", json={"final_counts": [first["count"], 77]})
+    assert excess.status_code == 422 and excess.json()["error_code"] == "COUNT_LIMIT"
+    ok = await client.post(f"{flow}/plans/finalize", json={"final_counts": [first["count"], 1]})
+    assert ok.status_code == 200
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as reader:
+        shared = (await reader.get(f"/api/v1/plans/shared/{ok.json()['share_code']}")).json()["snapshot"]
+        assert set(shared) == {"budget", "plan"}
+        assert shared["plan"]["items"][-1]["unit_price"] is None
+        assert shared["plan"]["total_cost"] == before["total_cost"]
+    exported = (await client.get(f"/api/v1/plans/{sid}/export-text")).json()["text"]
+    assert "정보처리기사 자격증 1수업: 비용 확인 필요" in exported
+    assert "합계" in exported or "계산에 넣지 않았어요" in exported
+    assert "[참고 정책·지침 원문 출처]" in exported and "쪽" in exported
+    assert not any(term in exported for term in (".md", "<br>", "**", " | ", "전환 비율", "온톨로지", "OpenRouter"))
 
 
 @pytest.mark.parametrize(("age", "eligible"), [

@@ -1,5 +1,6 @@
 import React from "react";
 import { CheckCircle2, Circle, Loader2 } from "lucide-react";
+import { OntoriLoading } from "./Ontori";
 
 export interface ProgressStepItem {
   step: number;
@@ -16,9 +17,7 @@ interface LoadingStepsProps {
 export const LoadingSteps: React.FC<LoadingStepsProps> = ({ title, subtitle, steps }) => {
   return (
     <div className="py-10 flex flex-col items-center text-center">
-      <div className="w-16 h-16 rounded-2xl bg-peach border border-acc/30 grid place-items-center mb-4">
-        <Loader2 className="w-8 h-8 text-pri animate-spin" />
-      </div>
+      <OntoriLoading />
       <h2 className="text-lg font-extrabold text-ink">{title}</h2>
       <p className="text-xs text-muted mt-1 max-w-[280px]">{subtitle}</p>
 
@@ -39,7 +38,7 @@ export const LoadingSteps: React.FC<LoadingStepsProps> = ({ title, subtitle, ste
             {s.status === "done" ? (
               <CheckCircle2 className="w-4 h-4 text-trust shrink-0" />
             ) : s.status === "active" ? (
-              <Loader2 className="w-4 h-4 text-pri animate-spin shrink-0" />
+              <Loader2 className="w-4 h-4 text-pri animate-spin motion-reduce:animate-none shrink-0" />
             ) : (
               <Circle className="w-4 h-4 text-line shrink-0" />
             )}
