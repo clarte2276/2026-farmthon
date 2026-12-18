@@ -1,0 +1,8 @@
+LangGraph 개발에 바로 가져가서 쓰실 수 있도록 Final_Ontology 폴더에 final_* 전용 개발 패키지 7개 파일을 분리·구축하고, 실제 질의 2건으로 정상 동작까지 테스트 완료했습니다.
+- final_ontology.ttl — 최종 OWL 2 DL 온톨로지 (18개 클래스·HermiT 8종·3,181개 개체·3,265개 엣지)
+- final_ontology_schema.ttl — 스키마 전용 TBox (LLM 프롬프트 참조용)
+- final_policy_chunks.jsonl — 정책·법령 원문 RAG 청크 1,628건 (JSONL)
+- final_ontology_tools.py — 온톨로지·RAG 조회 툴 6종 (get_langchain_tools()로 LangGraph ToolNode 즉시 바인딩)
+- final_langgraph_agent.py — LangGraph StateGraph 스타터 에이전트 (4노드 + 조건부 분기 + --demo 테스트 지원)
+- final_requirements.txt — 필수 패키지 목록
+- final_dev_README.md — 개발 연동 가이드

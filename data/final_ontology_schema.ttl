@@ -1,0 +1,306 @@
+@prefix fw: <urn:farmington:welfare#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:farmington:welfare> a owl:Ontology ;
+    rdfs:label "Farmington Disability Welfare & Accessibility Final Ontology (v2.0)"@en ;
+    rdfs:comment "Final W3C OWL 2 DL ontology centered on Protégé/HermiT formal reasoning, integrating all 5 structured Farmington Semantic Views (Regions, Disability Types, Assistive Devices, Welfare Services, Barrier-Free POI Clusters) plus NHIS Benefit Rules and 8 HermiT-inferred Defined Classes (including Low-Income Zero-Copay, High-Cost NHIS Pre-Approval, and NHIS Coverage-Gap Disability Types). Unstructured policy text chunks remain in the companion RAG layer."@en ;
+    owl:versionInfo "2.0.0-final" .
+
+#################################################################
+#    Core Domain Classes (10 Asserted Classes)
+#################################################################
+
+fw:Region a owl:Class ;
+    rdfs:label "Region (Sigungu)"@en ;
+    rdfs:comment "Korean municipal district (269 active sigungu regions) with disability welfare and accessibility scores."@en .
+
+fw:DisabilityType a owl:Class ;
+    rdfs:label "Disability Type"@en ;
+    rdfs:comment "15 statutory disability types in Korea plus General (D00) and Developmental (D99) classifications (17 total)."@en .
+
+fw:AssistiveDevice a owl:Class ;
+    rdfs:label "Assistive Device"@en ;
+    rdfs:comment "Unified assistive device catalog across MOHW Grant, KEAD Work Support, and NHIS Insurance Benefit programs (1,015 items)."@en .
+
+fw:MOHWGrantDevice a owl:Class ;
+    rdfs:subClassOf fw:AssistiveDevice ;
+    rdfs:label "MOHW Grant Assistive Device"@en ;
+    rdfs:comment "Assistive devices granted free to low-income individuals by the Ministry of Health and Welfare (90 items)."@en .
+
+fw:KEADWorkDevice a owl:Class ;
+    rdfs:subClassOf fw:AssistiveDevice ;
+    rdfs:label "KEAD Workplace Assistive Device"@en ;
+    rdfs:comment "Assistive technology devices supported for workers with disabilities by KEAD (452 items)."@en .
+
+fw:NHISInsuredDevice a owl:Class ;
+    rdfs:subClassOf fw:AssistiveDevice ;
+    rdfs:label "NHIS Insured Assistive Device"@en ;
+    rdfs:comment "Assistive devices covered under National Health Insurance Service (NHIS) benefit criteria (473 items)."@en .
+
+fw:WelfareService a owl:Class ;
+    rdfs:label "Welfare Service"@en ;
+    rdfs:comment "Central ministry and local government disability welfare services (801 services across 8 domains)."@en .
+
+fw:BenefitRule a owl:Class ;
+    rdfs:label "NHIS Benefit & Inspection Rule"@en ;
+    rdfs:comment "Official NHIS eligibility, prescription, purchase, and post-purchase inspection rules (16 rules)."@en .
+
+fw:AccessibilityPOICluster a owl:Class ;
+    rdfs:label "Barrier-Free Accessibility POI Cluster"@en ;
+    rdfs:comment "Aggregated sigungu x place-type barrier-free infrastructure clusters covering Public Restrooms, Barrier-Free Tourism, Elevator Buildings, and Parking Facilities (1,060 clusters)."@en .
+
+fw:BeneficiaryPersona a owl:Class ;
+    rdfs:label "Beneficiary Persona (Sample)"@en ;
+    rdfs:comment "Sample beneficiary profiles for demonstrating OWL reasoning and personalized welfare recommendations (3 profiles)."@en .
+
+#################################################################
+#    Defined Classes (8 Automated Inferences via HermiT Reasoner)
+#################################################################
+
+fw:PersonalBudgetPilotRegion a owl:Class ;
+    rdfs:subClassOf fw:Region ;
+    rdfs:label "2026 Personal Budget Pilot Region"@en ;
+    rdfs:comment "HermiT R1: Automatically inferred for any Region with isPersonalBudgetPilot2026 = true (38 regions)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:Region
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:isPersonalBudgetPilot2026 ;
+                owl:hasValue true
+            ]
+        )
+    ] .
+
+fw:HighLivabilityRegion a owl:Class ;
+    rdfs:subClassOf fw:Region ;
+    rdfs:label "High Livability Region (Grade A)"@en ;
+    rdfs:comment "HermiT R2: Automatically inferred for any Region with infraGapGrade = A_Excellent (75 regions)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:Region
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:infraGapGrade ;
+                owl:hasValue "A_Excellent"
+            ]
+        )
+    ] .
+
+fw:ModerateGapRegion a owl:Class ;
+    rdfs:subClassOf fw:Region ;
+    rdfs:label "Moderate Infra Gap Region (Grade C)"@en ;
+    rdfs:comment "HermiT R3: Automatically inferred for any Region with infraGapGrade = C_Moderate (25 regions)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:Region
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:infraGapGrade ;
+                owl:hasValue "C_Moderate"
+            ]
+        )
+    ] .
+
+fw:InspectionRequiredDevice a owl:Class ;
+    rdfs:subClassOf fw:AssistiveDevice ;
+    rdfs:label "Inspection-Required Assistive Device"@en ;
+    rdfs:comment "HermiT R4: Automatically inferred for any AssistiveDevice with inspectionRequired = true (348 items)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:AssistiveDevice
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:inspectionRequired ;
+                owl:hasValue true
+            ]
+        )
+    ] .
+
+fw:LowIncomeZeroCopayDevice a owl:Class ;
+    rdfs:subClassOf fw:AssistiveDevice ;
+    rdfs:label "Low-Income Zero-Copay Assistive Device"@en ;
+    rdfs:comment "HermiT R5 (Integrated from Gemini KG): Automatically inferred for any AssistiveDevice with estimatedCopayLowIncomeKRW = 0 (1,015 items)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:AssistiveDevice
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:estimatedCopayLowIncomeKRW ;
+                owl:hasValue 0
+            ]
+        )
+    ] .
+
+fw:HighCostPreApprovalDevice a owl:Class ;
+    rdfs:subClassOf fw:NHISInsuredDevice ;
+    rdfs:label "High-Cost NHIS Pre-Approval Device (>= 1M KRW)"@en ;
+    rdfs:comment "HermiT R6 (Integrated from Gemini KG): Automatically inferred for any NHISInsuredDevice with priceKRW >= 1,000,000 requiring pre-purchase NHIS approval (274 items)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:NHISInsuredDevice
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:priceKRW ;
+                owl:someValuesFrom [
+                    a rdfs:Datatype ;
+                    owl:onDatatype xsd:integer ;
+                    owl:withRestrictions ( [ xsd:minInclusive 1000000 ] )
+                ]
+            ]
+        )
+    ] .
+
+fw:CoverageGapDisabilityType a owl:Class ;
+    rdfs:subClassOf fw:DisabilityType ;
+    rdfs:label "NHIS Coverage-Gap Disability Type"@en ;
+    rdfs:comment "HermiT R7 (Integrated from Gemini KG): Automatically inferred for any DisabilityType with nhisDeviceCount = 0 and totalEligibleDevices >= 1 (4 types: Visual D03, Speech D05, Intellectual D13, Autism D14)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:DisabilityType
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:nhisDeviceCount ;
+                owl:hasValue 0
+            ]
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:totalEligibleDevices ;
+                owl:someValuesFrom [
+                    a rdfs:Datatype ;
+                    owl:onDatatype xsd:integer ;
+                    owl:withRestrictions ( [ xsd:minInclusive 1 ] )
+                ]
+            ]
+        )
+    ] .
+
+fw:PilotRegionBeneficiary a owl:Class ;
+    rdfs:subClassOf fw:BeneficiaryPersona ;
+    rdfs:label "Pilot Region Beneficiary"@en ;
+    rdfs:comment "HermiT R8: Automatically inferred for any BeneficiaryPersona residing in a PersonalBudgetPilotRegion (2 personas)."@en ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            fw:BeneficiaryPersona
+            [
+                a owl:Restriction ;
+                owl:onProperty fw:residesIn ;
+                owl:someValuesFrom fw:PersonalBudgetPilotRegion
+            ]
+        )
+    ] .
+
+#################################################################
+#    Object Properties (7 Properties)
+#################################################################
+
+fw:eligibleForDisability a owl:ObjectProperty ;
+    rdfs:label "eligible for disability"@en ;
+    rdfs:domain fw:AssistiveDevice ;
+    rdfs:range fw:DisabilityType .
+
+fw:targetsDisability a owl:ObjectProperty ;
+    rdfs:label "targets disability"@en ;
+    rdfs:domain fw:WelfareService ;
+    rdfs:range fw:DisabilityType .
+
+fw:governedByRule a owl:ObjectProperty ;
+    rdfs:label "governed by rule"@en ;
+    rdfs:domain fw:AssistiveDevice ;
+    rdfs:range fw:BenefitRule .
+
+fw:ruleAppliesToDisability a owl:ObjectProperty ;
+    rdfs:label "rule applies to disability"@en ;
+    rdfs:domain fw:BenefitRule ;
+    rdfs:range fw:DisabilityType .
+
+fw:hasAccessibilityCluster a owl:ObjectProperty ;
+    rdfs:label "has accessibility POI cluster"@en ;
+    rdfs:comment "Links a municipal Region to its barrier-free AccessibilityPOICluster summaries (1,034 edges)."@en ;
+    rdfs:domain fw:Region ;
+    rdfs:range fw:AccessibilityPOICluster .
+
+fw:residesIn a owl:ObjectProperty ;
+    rdfs:label "resides in"@en ;
+    rdfs:domain fw:BeneficiaryPersona ;
+    rdfs:range fw:Region .
+
+fw:hasDisability a owl:ObjectProperty ;
+    rdfs:label "has disability"@en ;
+    rdfs:domain fw:BeneficiaryPersona ;
+    rdfs:range fw:DisabilityType .
+
+#################################################################
+#    Data Properties (48 Properties)
+#################################################################
+
+fw:koreanName a owl:DatatypeProperty ;
+    rdfs:label "original Korean name"@en ;
+    rdfs:comment "Preserves the exact original Korean name from public source datasets."@en ;
+    rdfs:range xsd:string .
+
+fw:sigunguCode a owl:DatatypeProperty ; rdfs:label "sigungu code"@en ; rdfs:domain fw:Region ; rdfs:range xsd:string .
+fw:sidoNameEn a owl:DatatypeProperty ; rdfs:label "province/metro name (EN)"@en ; rdfs:domain fw:Region ; rdfs:range xsd:string .
+fw:isPersonalBudgetPilot2026 a owl:DatatypeProperty ; rdfs:label "is 2026 personal budget pilot"@en ; rdfs:domain fw:Region ; rdfs:range xsd:boolean .
+fw:totalWelfareFacilities a owl:DatatypeProperty ; rdfs:label "total welfare facilities"@en ; rdfs:domain fw:Region ; rdfs:range xsd:integer .
+fw:rehabCenterCount a owl:DatatypeProperty ; rdfs:label "rehab center count"@en ; rdfs:domain fw:Region ; rdfs:range xsd:integer .
+fw:activitySupportOrgCount a owl:DatatypeProperty ; rdfs:label "activity support org count"@en ; rdfs:domain fw:Region ; rdfs:range xsd:integer .
+fw:barrierFreeTourCount a owl:DatatypeProperty ; rdfs:label "barrier-free tour site count"@en ; rdfs:domain fw:Region ; rdfs:range xsd:integer .
+fw:disabledToiletCount a owl:DatatypeProperty ; rdfs:label "disabled toilet count"@en ; rdfs:domain fw:Region ; rdfs:range xsd:integer .
+fw:disabledParkingCount a owl:DatatypeProperty ; rdfs:label "disabled parking count"@en ; rdfs:domain fw:Region ; rdfs:range xsd:integer .
+fw:welfareInfraScore a owl:DatatypeProperty ; rdfs:label "welfare infra score"@en ; rdfs:domain fw:Region ; rdfs:range xsd:decimal .
+fw:accessibilityScore a owl:DatatypeProperty ; rdfs:label "accessibility score"@en ; rdfs:domain fw:Region ; rdfs:range xsd:decimal .
+fw:compositeLivabilityIndex a owl:DatatypeProperty ; rdfs:label "composite livability index"@en ; rdfs:domain fw:Region ; rdfs:range xsd:decimal .
+fw:infraGapGrade a owl:DatatypeProperty ; rdfs:label "infra gap grade"@en ; rdfs:domain fw:Region ; rdfs:range xsd:string .
+
+fw:disabilityCode a owl:DatatypeProperty ; rdfs:label "disability code"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:string .
+fw:majorCategory a owl:DatatypeProperty ; rdfs:label "major category"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:string .
+fw:subCategory a owl:DatatypeProperty ; rdfs:label "sub category"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:string .
+fw:mohwGrantDeviceCount a owl:DatatypeProperty ; rdfs:label "MOHW grant device count"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:integer .
+fw:keadDeviceCount a owl:DatatypeProperty ; rdfs:label "KEAD work device count"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:integer .
+fw:nhisDeviceCount a owl:DatatypeProperty ; rdfs:label "NHIS insured device count"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:integer .
+fw:totalEligibleDevices a owl:DatatypeProperty ; rdfs:label "total eligible devices"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:integer .
+fw:welfareServiceCount a owl:DatatypeProperty ; rdfs:label "welfare service count"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:integer .
+fw:keadSupportCases a owl:DatatypeProperty ; rdfs:label "KEAD support cases"@en ; rdfs:domain fw:DisabilityType ; rdfs:range xsd:integer .
+
+fw:deviceId a owl:DatatypeProperty ; rdfs:label "device ID"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:string .
+fw:sourceProgram a owl:DatatypeProperty ; rdfs:label "source program"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:string .
+fw:deviceCategoryKo a owl:DatatypeProperty ; rdfs:label "device category (KO)"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:string .
+fw:modelName a owl:DatatypeProperty ; rdfs:label "model name"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:string .
+fw:vendorName a owl:DatatypeProperty ; rdfs:label "vendor name"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:string .
+fw:priceKRW a owl:DatatypeProperty ; rdfs:label "price (KRW)"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:integer .
+fw:priceTier a owl:DatatypeProperty ; rdfs:label "price tier"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:string .
+fw:inspectionRequired a owl:DatatypeProperty ; rdfs:label "inspection required"@en ; rdfs:range xsd:boolean .
+fw:estimatedCopayGeneralKRW a owl:DatatypeProperty ; rdfs:label "estimated general copay (KRW)"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:integer .
+fw:estimatedCopayLowIncomeKRW a owl:DatatypeProperty ; rdfs:label "estimated low-income copay (KRW)"@en ; rdfs:domain fw:AssistiveDevice ; rdfs:range xsd:integer .
+
+fw:serviceId a owl:DatatypeProperty ; rdfs:label "service ID"@en ; rdfs:domain fw:WelfareService ; rdfs:range xsd:string .
+fw:serviceDomain a owl:DatatypeProperty ; rdfs:label "service domain"@en ; rdfs:domain fw:WelfareService ; rdfs:range xsd:string .
+fw:isDisabilityRelated a owl:DatatypeProperty ; rdfs:label "is disability-specific"@en ; rdfs:domain fw:WelfareService ; rdfs:range xsd:boolean .
+fw:ministryOrOrgKo a owl:DatatypeProperty ; rdfs:label "ministry or org (KO)"@en ; rdfs:domain fw:WelfareService ; rdfs:range xsd:string .
+fw:serviceSummaryKo a owl:DatatypeProperty ; rdfs:label "service summary (KO)"@en ; rdfs:domain fw:WelfareService ; rdfs:range xsd:string .
+
+fw:ruleId a owl:DatatypeProperty ; rdfs:label "rule ID"@en ; rdfs:domain fw:BenefitRule ; rdfs:range xsd:string .
+fw:purchaseProcedureKo a owl:DatatypeProperty ; rdfs:label "purchase procedure (KO)"@en ; rdfs:domain fw:BenefitRule ; rdfs:range xsd:string .
+fw:inspectionDetailKo a owl:DatatypeProperty ; rdfs:label "inspection detail (KO)"@en ; rdfs:domain fw:BenefitRule ; rdfs:range xsd:string .
+
+fw:poiPlaceType a owl:DatatypeProperty ; rdfs:label "POI place type (EN)"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:string .
+fw:totalPlaces a owl:DatatypeProperty ; rdfs:label "total places in cluster"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:integer .
+fw:withDisabledToilet a owl:DatatypeProperty ; rdfs:label "places with disabled toilet"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:integer .
+fw:withDisabledParking a owl:DatatypeProperty ; rdfs:label "places with disabled parking"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:integer .
+fw:withElevator a owl:DatatypeProperty ; rdfs:label "places with elevator"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:integer .
+fw:withWheelchairAccess a owl:DatatypeProperty ; rdfs:label "places with wheelchair access"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:integer .
+fw:withBrailleAudio a owl:DatatypeProperty ; rdfs:label "places with braille/audio guidance"@en ; rdfs:domain fw:AccessibilityPOICluster ; rdfs:range xsd:integer .
+
+fw:incomeBracket a owl:DatatypeProperty ; rdfs:label "income bracket"@en ; rdfs:domain fw:BeneficiaryPersona ; rdfs:range xsd:string .
