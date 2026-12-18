@@ -1,0 +1,33 @@
+# Activate only after a trusted certificate is issued. Replace every @HOST@
+# with the certificate's DNS name or reserved public IPv4 (never $http_host).
+server {
+    listen 80 default_server;
+    server_name @HOST@;
+    server_tokens off;
+    access_log off;
+    if ($host != @HOST@) { return 421; }
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/lib/planable-acme;
+        default_type text/plain;
+        limit_except GET { deny all; }
+        try_files $uri =404;
+    }
+    location / { return 308 https://@HOST@$request_uri; }
+}
+
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name @HOST@;
+    if ($host != @HOST@) { return 421; }
+
+    ssl_certificate /etc/letsencrypt/live/@HOST@/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/@HOST@/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE+AESGCM:ECDHE+CHACHA20;
+    ssl_session_cache shared:PLANABLE_TLS:5m;
+    ssl_session_tickets off;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    include /etc/nginx/snippets/planable-app.conf;
+}

@@ -12,7 +12,7 @@ import { Step06FinalPlanPage } from "./pages/Step06FinalPlanPage";
 import { usePlanStore } from "./store/usePlanStore";
 
 function parseShareCode(): string | null {
-  const m = window.location.pathname.match(/^\/shared\/([A-Za-z0-9_-]+)/);
+  const m = window.location.pathname.match(/^\/shared\/([A-Za-z0-9]{8}|[A-Za-z2-7]{16})\/?$/);
   return m ? m[1] : null;
 }
 
@@ -67,7 +67,7 @@ export const App: React.FC = () => {
         <div className="my-12 rounded-2xl border border-danger/30 bg-dangerBg p-5 text-center">
           <p className="text-sm font-extrabold text-danger">서버에 연결하지 못했어요</p>
           <p className="text-xs text-muted mt-1">
-            백엔드(FastAPI :8000)가 실행 중인지 확인한 뒤 다시 시도해 주세요.
+            연결 상태를 확인한 뒤 다시 시도해 주세요.
           </p>
           <button
             type="button"

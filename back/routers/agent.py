@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import logging
 import secrets
-import string
-from typing import Any, Dict
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -14,15 +15,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent.graph import get_graph_mermaid
 from agent.tools import get_target_budget
+from back.config import settings
 from back.database import AsyncSessionLocal, get_db
 from back.models.session import ChatMessage, PlanSession, SharedPlan
 from back.routers.plans import public_plan_snapshot
 from back.routers.sessions import clear_confirmation, clear_plans, get_session_or_404, serialize_session
 from back.schemas.plan import ComposePlansRequest, FinalizePlanRequest, ModifyPlanRequest
 from back.schemas.vision import VisionChatRequest
-from back.services.agent_runner import check_rate_limit, run_agent_stage, session_to_profile_dict, sse_event
+from back.services.agent_runner import check_rate_limit, run_agent_stage, sse_event
+from back.session_access import require_session_write_access, session_expires_at
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
+logger = logging.getLogger(__name__)
+WRITE_ACCESS = [Depends(require_session_write_access)]
 
 
 def _loads(raw: str, default: Any) -> Any:
@@ -39,9 +44,13 @@ def _wants_sse(request: Request, stream: bool | None) -> bool:
     return "text/event-stream" in accept
 
 
-def _generate_share_code(length: int = 8) -> str:
-    alphabet = string.ascii_uppercase + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(length))
+def _generate_share_code() -> str:
+    return base64.b32encode(secrets.token_bytes(10)).decode("ascii")
+
+
+def _require_chat_space(sess: PlanSession) -> None:
+    if len(sess.messages) >= 201:
+        raise HTTPException(409, detail={"error_code": "CHAT_LIMIT", "message": "이 계획에서 대화를 더 저장할 수 없어요."})
 
 
 def _save_recommendation(sess: PlanSession, out: dict[str, Any]) -> None:
@@ -51,12 +60,13 @@ def _save_recommendation(sess: PlanSession, out: dict[str, Any]) -> None:
     sess.policy_citations_json = json.dumps(out.get("policy_citations") or [], ensure_ascii=False)
 
 
-@router.get("/graph-mermaid")
-async def graph_mermaid():
-    return {"mermaid": get_graph_mermaid()}
+if not settings.production:
+    @router.get("/graph-mermaid")
+    async def graph_mermaid():
+        return {"mermaid": get_graph_mermaid()}
 
 
-@router.post("/{session_id}/vision/chat")
+@router.post("/{session_id}/vision/chat", dependencies=WRITE_ACCESS)
 async def vision_chat(
     session_id: str,
     payload: VisionChatRequest,
@@ -66,6 +76,7 @@ async def vision_chat(
 ):
     sess = await get_session_or_404(db, session_id)
     check_rate_limit(session_id)
+    _require_chat_space(sess)
 
     out = await run_agent_stage(
         sess,
@@ -121,7 +132,7 @@ async def vision_chat(
     )
 
 
-@router.post("/{session_id}/candidates/recommend")
+@router.post("/{session_id}/candidates/recommend", dependencies=WRITE_ACCESS)
 async def recommend_candidates(
     session_id: str,
     request: Request,
@@ -175,11 +186,12 @@ async def recommend_candidates(
                 )
                 yield sse_event("done", {"ok": True})
         except Exception as exc:
+            logger.warning("Candidate stream failed (%s)", type(exc).__name__)
             yield sse_event(
                 "error",
                 {
                     "error_code": "RECOMMEND_ERROR",
-                    "message": str(getattr(exc, "detail", None) or "후보를 찾는 중 문제가 생겼어요. 다시 시도해 주세요."),
+                    "message": "후보를 찾는 중 문제가 생겼어요. 다시 시도해 주세요.",
                 },
             )
 
@@ -190,7 +202,7 @@ async def recommend_candidates(
     )
 
 
-@router.post("/{session_id}/plans/compose")
+@router.post("/{session_id}/plans/compose", dependencies=WRITE_ACCESS)
 async def compose_plans(
     session_id: str,
     payload: ComposePlansRequest,
@@ -223,7 +235,7 @@ async def compose_plans(
     }
 
 
-@router.post("/{session_id}/plans/modify")
+@router.post("/{session_id}/plans/modify", dependencies=WRITE_ACCESS)
 async def modify_plan(
     session_id: str,
     payload: ModifyPlanRequest,
@@ -241,6 +253,7 @@ async def modify_plan(
     if payload.current_counts is not None and len(payload.current_counts) != len(plans[payload.active_plan_index]["items"]):
         raise HTTPException(400, detail={"error_code": "COUNT_MISMATCH", "message": "항목 횟수 개수가 일치하지 않습니다."})
 
+    _require_chat_space(sess)
     clear_confirmation(sess)
     out = await run_agent_stage(
         sess,
@@ -278,7 +291,7 @@ async def modify_plan(
     }
 
 
-@router.post("/{session_id}/plans/finalize")
+@router.post("/{session_id}/plans/finalize", dependencies=WRITE_ACCESS)
 async def finalize_plan(
     session_id: str,
     payload: FinalizePlanRequest,
@@ -351,17 +364,14 @@ async def finalize_plan(
     sess.status = "confirmed"
 
     snapshot = public_plan_snapshot({
-        "profile": session_to_profile_dict(sess),
         "budget": budget,
-        "ontology_context": _loads(sess.ontology_context_json, {}),
         "plan": active,
-        "policy_citations": citations,
     })
     db.add(SharedPlan(
         share_code=share_code,
         session_id=sess.id,
         plan_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
-        policy_checklist_json=json.dumps(checklist, ensure_ascii=False),
+        expires_at=session_expires_at(sess.created_at),
     ))
 
     await db.commit()

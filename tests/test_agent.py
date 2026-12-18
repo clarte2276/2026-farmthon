@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from agent.config import build_runnable_config, is_langsmith_enabled
+import pytest
+
+from agent.config import build_runnable_config, get_openrouter_api_key, has_valid_openrouter_key, is_langsmith_enabled
 from agent.graph import build_planable_graph, get_graph_mermaid
 from agent.nodes.candidate_recommender import candidate_recommender_node, ontology_enricher_node
 from agent.nodes.plan_composer import plan_composer_node
@@ -12,6 +14,17 @@ from agent.nodes.plan_modifier import plan_modifier_node
 from agent.ontology_store import get_ontology_store, normalize_disability_code
 from agent.state import CandidateItemSchema, CandidateListOutput, ComposedPlansOutput
 from agent.tools import calculate_personal_budget, search_assistive_devices
+
+
+def test_local_agent_guard_does_not_use_supplied_external_credentials(monkeypatch):
+    monkeypatch.setenv("PLANABLE_LOCAL_AGENT_ONLY", "true")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-not-sent")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "test-tracer-not-sent")
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    assert not has_valid_openrouter_key()
+    assert not is_langsmith_enabled()
+    with pytest.raises(RuntimeError):
+        get_openrouter_api_key()
 
 
 def test_ontology_store_loads_real_data():

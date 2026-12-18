@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, List
+from typing import Annotated, Any, List
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent.ontology_store import get_ontology_store
@@ -15,6 +15,7 @@ from back.database import get_db
 from back.models.session import SharedPlan
 from back.routers.sessions import get_session_or_404
 from back.services.voucher_calc import KST
+from back.session_access import require_session_access
 
 router = APIRouter(prefix="/api/v1/plans", tags=["plans"])
 VOUCHER_LABELS = {
@@ -43,19 +44,19 @@ def public_plan_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
 
     plan = snapshot.get("plan") or {}
     return {
-        "profile": pick(snapshot.get("profile") or {}, "sido", "sigungu"),
         "budget": pick(snapshot.get("budget") or {}, "months", "target_budget", "total_limit"),
-        "ontology_context": pick(snapshot.get("ontology_context") or {}, "is_pilot_2026_r1", "is_pilot_beneficiary_r8"),
         "plan": {
             **pick(plan, "name", "total_cost", "remaining_budget"),
             "items": [pick(item, "title", "count", "unit_label", "unit_price") for item in plan.get("items", [])],
         } if plan else None,
-        "policy_citations": snapshot.get("policy_citations") or [],
     }
 
 
 @router.get("/shared/{share_code}")
-async def get_shared_plan(share_code: str, response: Response, db: AsyncSession = Depends(get_db)):
+async def get_shared_plan(
+    share_code: Annotated[str, Path(pattern=r"^(?:[A-Za-z0-9]{8}|[A-Za-z2-7]{16})$")],
+    db: AsyncSession = Depends(get_db),
+):
     shared = await db.get(SharedPlan, share_code.upper())
     if not shared:
         raise HTTPException(
@@ -71,19 +72,16 @@ async def get_shared_plan(share_code: str, response: Response, db: AsyncSession 
                 status_code=410,
                 detail={"error_code": "SHARE_EXPIRED", "message": "공유 기간이 만료된 이용계획서입니다."},
             )
-    response.headers["Cache-Control"] = "no-store"
     snapshot = _loads(shared.plan_snapshot_json, {})
-    checklist = _loads(shared.policy_checklist_json, [])
     return {
         "share_code": shared.share_code,
         "created_at": shared.created_at.isoformat() if shared.created_at else None,
         "expires_at": shared.expires_at.isoformat() if shared.expires_at else None,
         "snapshot": public_plan_snapshot(snapshot),
-        "policy_checklist": checklist,
     }
 
 
-@router.get("/{session_id}/export-text")
+@router.get("/{session_id}/export-text", dependencies=[Depends(require_session_access)])
 async def export_plan_text(session_id: str, db: AsyncSession = Depends(get_db)):
     sess = await get_session_or_404(db, session_id)
     store = get_ontology_store()

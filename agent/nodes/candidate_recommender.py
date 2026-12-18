@@ -300,7 +300,7 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
                     "assistant_reply": f"이야기와 온톨로지 근거를 바탕으로 맞춤 후보 {len(verified[:9])}개를 정리했어요.",
                 }
         except Exception as exc:
-            logger.warning("OpenRouter candidate_recommender fallback triggered: %s", exc)
+            logger.warning("OpenRouter candidate_recommender fallback (%s)", type(exc).__name__)
 
     return {
         "candidates": grounded,

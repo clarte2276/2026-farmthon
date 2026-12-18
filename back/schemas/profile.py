@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
 
 class ProfileUpdateRequest(BaseModel):
-    writer_role: str = Field(default="본인")
-    birth_date: str = Field(default="", description="YYYY-MM-DD")
-    sido: str = Field(default="")
-    sigungu: str = Field(default="")
-    sigungu_code: str = Field(default="")
-    welfare_center: str = Field(default="")
-    primary_disability: str = Field(default="", description="D01~D15, D99 또는 한국어명")
-    secondary_disabilities: List[str] = Field(default_factory=list)
+    writer_role: str = Field(default="본인", max_length=40)
+    birth_date: str = Field(default="", max_length=10, description="YYYY-MM-DD")
+    sido: str = Field(default="", max_length=40)
+    sigungu: str = Field(default="", max_length=40)
+    sigungu_code: str = Field(default="", max_length=10)
+    welfare_center: str = Field(default="", max_length=120)
+    primary_disability: str = Field(default="", max_length=20, description="D01~D15, D99 또는 한국어명")
+    secondary_disabilities: List[Annotated[str, Field(max_length=20)]] = Field(default_factory=list, max_length=16)
     severity: Literal["중증", "경증"] = Field(default="중증")
     income_bracket: Literal["basic_livelihood", "near_poverty", "general"] = Field(default="general")
 
@@ -29,10 +29,10 @@ class VoucherSelectionItem(BaseModel):
 
 
 class BudgetUpdateRequest(BaseModel):
-    vouchers: List[VoucherSelectionItem] = Field(default_factory=list)
+    vouchers: List[VoucherSelectionItem] = Field(default_factory=list, max_length=4)
     conversion_ratio: int = Field(default=20, ge=10, le=20)
     months: int = Field(default=6, ge=1, le=24)
-    target_budget: Optional[int] = Field(default=None, ge=0)
+    target_budget: Optional[int] = Field(default=None, ge=0, le=999_999_999_999)
     target_pct: Optional[int] = Field(default=None, ge=10, le=100)
 
 

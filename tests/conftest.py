@@ -3,6 +3,7 @@
 import os
 
 os.environ.update(
+    APP_ENV="development",
     DATABASE_URL="sqlite+aiosqlite:///:memory:",
     OPENROUTER_API_KEY="",
     LANGSMITH_TRACING="false",

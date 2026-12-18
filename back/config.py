@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import ClassVar, List
+from secrets import token_hex
+from typing import ClassVar, Literal
 
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -17,16 +19,34 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_env: str = "development"
-    backend_host: str = "0.0.0.0"
-    backend_port: int = 8000
+    app_env: Literal["development", "production"] = "development"
     database_url: str = f"sqlite+aiosqlite:///{(ROOT_DIR / 'back' / 'planable.db').as_posix()}"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origins: str = ""
+    allowed_hosts: str = "localhost,127.0.0.1"
+    session_signing_key: SecretStr = SecretStr("")
     agent_rate_limit_per_min: ClassVar[int] = 20
+    session_ttl_seconds: ClassVar[int] = 30 * 24 * 60 * 60
+
+    @model_validator(mode="after")
+    def require_production_settings(self):
+        key = self.session_signing_key.get_secret_value()
+        if self.production and (len(key) < 64 or not self.allowed_host_list or any("*" in host for host in self.allowed_host_list)):
+            raise ValueError("Production requires a 64+ character SESSION_SIGNING_KEY and explicit ALLOWED_HOSTS")
+        if not key:
+            self.session_signing_key = SecretStr(token_hex(32))
+        return self
 
     @property
-    def cors_origin_list(self) -> List[str]:
+    def production(self) -> bool:
+        return self.app_env == "production"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
 
     @property
     def resolved_database_url(self) -> str:

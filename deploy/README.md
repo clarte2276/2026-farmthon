@@ -1,0 +1,57 @@
+# 플랜에이블 배포 (Debian 13 / Python 3.13)
+
+이 구성은 기본적으로 **SSH 터널을 통해서만** 시연 앱을 제공합니다. Nginx는 `127.0.0.1:8080`, FastAPI는 `127.0.0.1:8000`에서 실행하며, Vite 개발 서버는 배포하지 않습니다. 브라우저와 터널 사이의 HTTP는 접속자 PC의 루프백에서만 사용되고, 서버까지는 SSH로 암호화됩니다.
+
+## 접속
+
+기존 SSH 명령에 `-N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080`을 추가하고, 같은 PC에서 <http://localhost:8080>을 엽니다. GCE IAP로 접속하는 경우:
+
+```sh
+gcloud compute ssh USER@VM --project=PROJECT --zone=ZONE --tunnel-through-iap -- \
+  -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080
+```
+
+세션은 작성한 브라우저에 귀속됩니다. 터널 모드에서 복사한 `localhost` 공유 링크는 동일한 터널을 열 수 있는 사람만 사용할 수 있습니다. 시연용 예시 데이터를 사용하고, 운영 앱과 공유 링크에 실제 민감정보를 넣지 마세요.
+
+## 서비스 설치·업데이트
+
+1. `nginx`, `python3-venv`를 설치합니다. 일반 사용자로 Python 3.13 가상환경에 `pip install --only-binary=:all: -r back/requirements.lock`을 실행하고, `cd front && npm ci --ignore-scripts && npm run build`로 프론트를 빌드합니다.
+2. 가상환경을 `/opt/planable/venv`에, `back/`·`agent/`의 Python 소스와 런타임 데이터 `data/final_ontology.ttl`, `data/final_ontology_schema.ttl`, `data/final_policy_chunks.jsonl`을 `/opt/planable/app/`의 같은 상대 경로에 설치합니다. `front/dist/`의 **빌드 결과만** `/var/www/planable/`에 배치합니다. 앱 코드·빌드·가상환경은 root 소유이며 서비스 계정에는 읽기/실행 권한만 부여합니다. 업데이트할 때 `.env`, `.git`, 로컬 DB, 개발 서버 소스를 웹 루트에 복사하지 마세요.
+3. `/etc/planable/backend.env`를 root 소유, `0600`으로 생성합니다. 아래 값 중 `SESSION_SIGNING_KEY`는 `openssl rand -hex 32` 출력으로 **최초 한 번** 생성합니다. 키를 바꾸면 기존 편집 세션이 끊깁니다.
+
+   ```ini
+   APP_ENV=production
+   ALLOWED_HOSTS=localhost,127.0.0.1
+   DATABASE_URL=sqlite+aiosqlite:////var/lib/planable/planable.db
+   SESSION_SIGNING_KEY=<64자리 이상의 무작위 키>
+   OPENROUTER_API_KEY=
+   LANGSMITH_TRACING=false
+   LANGCHAIN_TRACING_V2=false
+   ```
+
+4. `planable.service` → `/etc/systemd/system/planable.service`, `nginx-limits.conf` → `/etc/nginx/conf.d/planable-limits.conf`, `nginx-app.conf` → `/etc/nginx/snippets/planable-app.conf`, `nginx-ssh.conf` → `/etc/nginx/sites-available/planable`로 설치합니다. `sites-enabled/planable` 심볼릭 링크를 활성화하고 새로 설치한 Nginx의 초기 `default` 사이트는 끕니다. 기존 서비스가 있다면 해당 설정이나 포트를 덮어쓰지 마세요.
+5. `sudo nginx -t`, `sudo systemctl daemon-reload`, `sudo systemctl enable --now planable nginx`를 실행합니다. 파일을 갱신했다면 `sudo systemctl restart planable` 및 `sudo systemctl reload nginx`를 실행합니다. `curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/health`와 `curl -fsS http://localhost:8080/`로 확인합니다. 헬스체크와 디버그 문서는 프록시 외부에서 제공하지 않습니다.
+
+서비스는 비특권 사용자로 한 프로세스만 실행합니다. 시연 서버는 `PLANABLE_LOCAL_AGENT_ONLY=true`와 systemd 네트워크 제한을 함께 적용하므로 실수로 키를 넣어도 외부 LLM·추적을 사용하지 않습니다. 키가 필요한 별도 환경의 설정은 `/etc/planable/backend.env`(root `0600`)에만 보관합니다. 시연 서버에서 외부 LLM을 쓰려면 키 입력과 별개로 외부 전송 정책과 통신 허용 범위를 검토해야 합니다. SQLite는 `/var/lib/planable`의 비공개 상태 디렉터리에 있고, 앱 데이터는 작성 시작부터 최대 30일 보관합니다. 만료된 데이터는 시작 시와 매 시간 정리합니다. 백업을 도입한다면 접근권한·암호화·보관 기간을 별도로 정해야 합니다.
+
+## 공개 HTTPS로 전환할 때
+
+### GCP 콘솔 (관리자)
+
+1. **Compute Engine → VM 인스턴스 → 대상 VM → 수정(Edit)** 에서 다른 네트워크 태그는 유지하고 `planable-web` 태그를 추가해 저장합니다. 해당 태그를 다른 VM에는 추가하지 않습니다.
+2. [Firewall policies](https://console.cloud.google.com/net-security/firewall-manager/firewall-policies/list) → **Create firewall rule**에서 대상 VM의 VPC를 선택합니다. `allow-planable-web`, **Ingress / Allow**, 우선순위 `1000`, **Specified target tags** `planable-web`, **IPv4 ranges** `0.0.0.0/0`, **Specified protocols and ports** `tcp:80,443`으로 생성합니다. `8000`·`8080`과 기타 포트는 열지 않습니다. `0.0.0.0/0`으로 HTTPS를 허용하면 팀원 외에도 누구나 시연 페이지에 접근할 수 있습니다. 팀에 고정 공인 IP가 있다면 80은 인증 검증용으로 별도 허용하고 443은 팀 IP 대역으로 제한할 수 있습니다.
+
+### 발급·갱신 (VM)
+
+공인 IP 자체를 [Let's Encrypt](https://letsencrypt.org/docs/profiles/#shortlived) 단기 인증서의 이름으로 쓸 수 있으므로 도메인은 필수가 아닙니다. IP가 바뀌면 URL과 인증서 설정을 갱신해야 합니다. 주소를 유지하려면 GCP **IP addresses → External IP addresses → 현재 IP 메뉴 → Promote to static IP address**를 검토하세요. 도메인을 사거나 보유 도메인을 연결할 경우 DNS `A` 레코드를 해당 공인 IPv4로 설정하고, 같은 이름으로 `certbot certonly --webroot -w /var/lib/planable-acme -d HOSTNAME`을 실행한 인증서로 전환합니다. 해당 이름을 `ALLOWED_HOSTS`와 Nginx 템플릿에도 반영해야 합니다.
+
+- 초기 상태는 `nginx-acme.conf`의 `@HOST@`를 공인 IP로 바꾼 검증 전용 vhost입니다. `/.well-known/acme-challenge/` 이외의 요청은 404입니다. `/etc/nginx/sites-enabled/planable-public`에서 `/etc/nginx/sites-available/planable-public-acme`로 연결합니다. 웹루트는 `/var/lib/planable-acme`이며 FastAPI `ALLOWED_HOSTS`에 공인 IP를 추가합니다.
+- IP 발급에 필요한 최신 Certbot은 `/opt/planable-certbot/bin/certbot`에 설치합니다. `/etc/planable/public-https.env`에는 `PUBLIC_IPV4=현재_공인_IP`, `/etc/planable/nginx-https.conf.example`에는 같은 이름의 배포 템플릿을 둡니다. `planable-public-https.sh`는 `/usr/local/libexec/planable-public-https`에, `planable-public-https.service` 및 `planable-cert-renew.{service,timer}`는 `/etc/systemd/system/`에 설치합니다.
+- 인그레스 규칙을 만든 뒤 VM의 **브라우저 SSH에서 관리자만** 아래를 실행합니다. 검증용 CA → 실제 인증서 발급 → 신뢰 체인·IP 확인 → Nginx 검증·리로드 순서로 동작하고, 실패하면 평문으로 앱을 공개하지 않습니다. 팀원은 설정 후 HTTPS 주소만 열면 됩니다.
+
+  ```sh
+  sudo systemctl start planable-public-https.service
+  sudo journalctl -u planable-public-https.service -n 30 --no-pager
+  ```
+
+- `sudo systemctl enable --now planable-cert-renew.timer`로 자동 갱신을 활성화합니다. IP 인증서는 수명이 짧아 하루 두 번 확인하며 갱신 시 검증 후 Nginx를 다시 읽습니다. 실제 발급 후 `sudo /opt/planable-certbot/bin/certbot renew --dry-run`으로 갱신 경로를 확인하고 실패를 모니터링하세요. **VM 외부 네트워크**에서 인증서 경고 없는 HTTPS 화면, HTTP→HTTPS 전환, API·SSE를 확인한 뒤 URL을 공유합니다.

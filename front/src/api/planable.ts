@@ -128,6 +128,8 @@ export interface SessionState {
 
 export const createSession = () => apiFetch<SessionState>("/sessions", { method: "POST" });
 
+export const getCurrentSession = () => apiFetch<SessionState>("/sessions/current");
+
 export const getSession = (sessionId: string) => apiFetch<SessionState>(`/sessions/${sessionId}`);
 
 export const saveProfile = (sessionId: string, payload: Record<string, any>) =>
@@ -218,13 +220,9 @@ export const fetchSharedPlan = (shareCode: string) =>
     created_at: string | null;
     expires_at: string | null;
     snapshot: {
-      profile: Pick<SessionState["profile"], "sido" | "sigungu">;
       budget: Pick<SessionState["budget"], "months" | "target_budget" | "total_limit">;
-      ontology_context: Pick<SessionState["ontology_context"], "is_pilot_2026_r1" | "is_pilot_beneficiary_r8">;
       plan: (Pick<PlanOption, "name" | "total_cost" | "remaining_budget"> & {
         items: Pick<PlanItem, "title" | "count" | "unit_label" | "unit_price">[];
       }) | null;
-      policy_citations: PolicyCitation[];
     };
-    policy_checklist: ChecklistItem[];
   }>(`/plans/shared/${encodeURIComponent(shareCode)}`);

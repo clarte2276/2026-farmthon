@@ -37,11 +37,17 @@ def _is_placeholder(value: str) -> bool:
     return any(v.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES) or "your-langsmith" in v
 
 
+def _local_agent_only() -> bool:
+    return (os.getenv("PLANABLE_LOCAL_AGENT_ONLY") or "").strip().lower() == "true"
+
+
 def has_valid_openrouter_key() -> bool:
-    return not _is_placeholder(os.getenv("OPENROUTER_API_KEY") or "")
+    return not _local_agent_only() and not _is_placeholder(os.getenv("OPENROUTER_API_KEY") or "")
 
 
 def get_openrouter_api_key() -> str:
+    if _local_agent_only():
+        raise RuntimeError("이 서버는 외부 LLM을 호출하지 않도록 설정되어 있습니다.")
     key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
     if _is_placeholder(key):
         raise RuntimeError(
@@ -102,6 +108,8 @@ def get_langsmith_project() -> str:
 
 
 def is_langsmith_enabled() -> bool:
+    if _local_agent_only():
+        return False
     tracing = (os.getenv("LANGSMITH_TRACING") or os.getenv("LANGCHAIN_TRACING_V2") or "").lower()
     api_key = (os.getenv("LANGSMITH_API_KEY") or os.getenv("LANGCHAIN_API_KEY") or "").strip()
     return tracing == "true" and not _is_placeholder(api_key)

@@ -1,32 +1,55 @@
-"""Planable FastAPI entry point with lifespan ontology preload, CORS, and /health."""
+"""Planable API lifecycle, privacy controls and internal readiness check."""
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from agent.config import has_valid_openrouter_key, is_langsmith_enabled
 from agent.graph import get_planable_graph
 from agent.ontology_store import get_ontology_store
 from back.config import settings
-from back.database import AsyncSessionLocal, init_db
+from back.database import AsyncSessionLocal, init_db, purge_expired_data
 from back.routers import agent as agent_router
 from back.routers import meta as meta_router
 from back.routers import plans as plans_router
 from back.routers import sessions as sessions_router
 
 
+logger = logging.getLogger(__name__)
+
+
+async def purge_periodically():
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await purge_expired_data()
+        except Exception as exc:
+            logger.error("Expired data cleanup failed (%s)", type(exc).__name__)
+
+
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     await init_db()
-    # Preload OWL 2 ontology (3,181 individuals, 1,628 policy chunks) & LangGraph once at startup
+    await purge_expired_data()
     get_ontology_store()
     get_planable_graph()
-    yield
+    app.state.write_locks = [asyncio.Lock() for _ in range(64)]
+    purger = asyncio.create_task(purge_periodically())
+    try:
+        yield
+    finally:
+        purger.cancel()
+        with suppress(asyncio.CancelledError):
+            await purger
 
 
 app = FastAPI(
@@ -34,23 +57,54 @@ app = FastAPI(
     version="1.0.0",
     description="2026-farmthon 장애인 개인예산 모의계획 FastAPI + LangGraph Neuro-Symbolic 서버",
     lifespan=lifespan,
+    openapi_url=None if settings.production else "/openapi.json",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list or ["http://localhost:5173"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+@app.middleware("http")
+async def api_security(request: Request, call_next):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    origin = request.headers.get("origin")
+    if settings.production and request.method not in {"GET", "HEAD", "OPTIONS"} and (
+        request.headers.get("sec-fetch-site") == "cross-site"
+        or (origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}")
+    ):
+        response = JSONResponse({"error_code": "INVALID_ORIGIN", "message": "허용되지 않는 요청입니다."}, status_code=403)
+    else:
+        response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+if settings.production:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list, www_redirect=False)
+elif settings.cors_origin_list:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT"],
+        allow_headers=["Content-Type"],
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request_handler(_request: Request, _exc: RequestValidationError):
+    return JSONResponse(
+        {"error_code": "INVALID_REQUEST", "message": "입력값을 확인해 주세요."},
+        status_code=422,
+    )
 
 
 @app.exception_handler(HTTPException)
 async def custom_http_exception_handler(_request: Request, exc: HTTPException):
     if isinstance(exc.detail, dict) and "error_code" in exc.detail:
-        return JSONResponse(status_code=exc.status_code, content=exc.detail)
+        return JSONResponse(status_code=exc.status_code, content=exc.detail, headers=exc.headers)
     return JSONResponse(
         status_code=exc.status_code,
         content={"error_code": f"HTTP_{exc.status_code}", "message": str(exc.detail)},
+        headers=exc.headers,
     )
 
 
@@ -72,6 +126,9 @@ async def health_check():
 
     store = get_ontology_store()
     stats = store.stats()
+    if settings.production:
+        ready = db_ok and stats["total_individuals"] > 0
+        return JSONResponse({"status": "ok" if ready else "degraded"}, status_code=200 if ready else 503)
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "connected" if db_ok else "error",

@@ -159,6 +159,10 @@ export const Step01ProfilePage: React.FC = () => {
         subtitle="입력한 지역과 장애유형을 온톨로지(HermiT R1~R8)로 바로 확인해 드려요."
       />
 
+      <p className="mb-5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-muted">
+        시연용입니다. 실제 생년월일, 장애·소득 정보나 개인정보는 입력하지 말고 예시 정보를 사용해 주세요.
+      </p>
+
       {/* 1. 작성자 */}
       <section className="mb-5">
         <label className="block text-xs font-extrabold text-ink mb-2">작성하는 분</label>

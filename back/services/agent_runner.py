@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from typing import Any, Deque, Dict, List
 
 from fastapi import HTTPException, status
@@ -15,14 +15,18 @@ from agent.graph import get_planable_graph
 from back.config import settings
 from back.models.session import ChatMessage, PlanSession
 
-# shortcut: in-memory per-session rate limiter; upgrade to Redis sliding window when scaling to multiple uvicorn workers
-_RATE_BUCKETS: Dict[str, Deque[float]] = defaultdict(deque)
+# Single-worker, bounded limiter; the reverse proxy also applies IP and global limits.
+_RATE_BUCKETS: OrderedDict[str, Deque[float]] = OrderedDict()
+_MAX_BUCKETS = 4096
 
 
 def check_rate_limit(session_id: str) -> None:
     now = time.monotonic()
-    bucket = _RATE_BUCKETS[session_id]
-    while bucket and (now - bucket[0]) > 60.0:
+    bucket = _RATE_BUCKETS.setdefault(session_id, deque())
+    _RATE_BUCKETS.move_to_end(session_id)
+    if len(_RATE_BUCKETS) > _MAX_BUCKETS:
+        _RATE_BUCKETS.popitem(last=False)
+    while bucket and (now - bucket[0]) >= 60.0:
         bucket.popleft()
     if len(bucket) >= settings.agent_rate_limit_per_min:
         raise HTTPException(
@@ -31,6 +35,7 @@ def check_rate_limit(session_id: str) -> None:
                 "error_code": "RATE_LIMITED",
                 "message": "잠시 요청이 너무 많아요. 1분 뒤에 다시 시도해 주세요.",
             },
+            headers={"Retry-After": "60"},
         )
     bucket.append(now)
 
@@ -76,14 +81,13 @@ def hydrate_agent_state(
 
     lc_messages: List[Any] = []
     if chat_history:
-        for m in chat_history:
-            if m.step == "vision":
-                msg_id = f"vision_db_{m.id}" if m.id is not None else None
-                lc_messages.append(
-                    HumanMessage(content=m.content, id=msg_id)
-                    if m.role == "user"
-                    else AIMessage(content=m.content, id=msg_id)
-                )
+        for m in [m for m in chat_history if m.step == "vision"][-16:]:
+            msg_id = f"vision_db_{m.id}" if m.id is not None else None
+            lc_messages.append(
+                HumanMessage(content=m.content, id=msg_id)
+                if m.role == "user"
+                else AIMessage(content=m.content, id=msg_id)
+            )
 
     state: Dict[str, Any] = {
         "session_id": sess.id,
@@ -122,15 +126,7 @@ async def run_agent_stage(
         sigungu_code=sess.sigungu_code or None,
         disability_code=sess.primary_disability or None,
     )
-    # Only hydrate messages from DB when MemorySaver checkpoint has no history yet (prevents add_messages duplication)
-    existing = await graph.aget_state(config)
-    has_checkpoint_msgs = bool(existing and existing.values and existing.values.get("messages"))
-    input_state = hydrate_agent_state(
-        sess,
-        stage,
-        chat_history=None if has_checkpoint_msgs else chat_history,
-        extra=extra,
-    )
+    input_state = hydrate_agent_state(sess, stage, chat_history=chat_history, extra=extra)
     return await graph.ainvoke(input_state, config=config)
 
 

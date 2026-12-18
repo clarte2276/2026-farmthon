@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import { ApiError } from "../api/client";
-import { createSession, getSession, type SessionState } from "../api/planable";
+import { createSession, getCurrentSession, type SessionState } from "../api/planable";
 
 export type WizardStep = "1a" | "1b" | "2" | "3" | "4" | "5" | "6";
 
-const SESSION_KEY = "planable_session_id";
+const LEGACY_SESSION_KEY = "planable_session_id";
 const BIG_FONT_KEY = "planable_big_font";
 let initializing = false;
 
@@ -64,13 +64,12 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     initializing = true;
     set({ bootstrapping: true });
     try {
-      const savedId = localStorage.getItem(SESSION_KEY);
-      const saved = savedId ? await getSession(savedId).catch((err) => {
+      localStorage.removeItem(LEGACY_SESSION_KEY);
+      const saved = await getCurrentSession().catch((err) => {
         if (err instanceof ApiError && err.errorCode === "SESSION_NOT_FOUND") return null;
         throw err;
-      }) : null;
+      });
       const s = saved ?? await createSession();
-      localStorage.setItem(SESSION_KEY, s.session_id);
       get().setSession(s);
       set({
         step: stepFromSession(s),
@@ -90,7 +89,6 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     set({ bootstrapping: true });
     try {
       const s = await createSession();
-      localStorage.setItem(SESSION_KEY, s.session_id);
       get().setSession(s);
       set({ step: "1a" });
     } catch {

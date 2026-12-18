@@ -1,9 +1,8 @@
 import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, BookOpen, CheckCircle2, Home } from "lucide-react";
+import { Home } from "lucide-react";
 import { ApiError, formatWon } from "../api/client";
 import { fetchSharedPlan } from "../api/planable";
-import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { usePlanStore } from "../store/usePlanStore";
 
@@ -23,7 +22,6 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
 
   const snap = query.data?.snapshot;
   const plan = snap?.plan;
-  const checklist = query.data?.policy_checklist || [];
   const expired = query.error instanceof ApiError && query.error.status === 410;
 
   useEffect(() => {
@@ -69,21 +67,12 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
             </div>
             <h1 className="text-lg font-black text-ink">{plan.name}</h1>
             <p className="text-xs text-muted mt-1">
-              {snap.profile?.sido} {snap.profile?.sigungu} · {snap.budget?.months || 6}개월 모의계획
+              {snap.budget?.months || 6}개월 모의계획
             </p>
-
-            <div className="flex flex-wrap gap-1.5 mt-3">
-              {snap.ontology_context?.is_pilot_2026_r1 && (
-                <OntologyBadge label="R1 2026 시범지역" />
-              )}
-              {snap.ontology_context?.is_pilot_beneficiary_r8 && (
-                <OntologyBadge label="R8 시범수급자" />
-              )}
-            </div>
 
             <div className="mt-4 pt-3 border-t border-line space-y-2 text-xs">
               {(plan.items || [])
-                .filter((it: any) => it.count > 0)
+                .filter((it) => it.count > 0)
                 .map((it, idx) => (
                   <div key={idx} className="flex justify-between">
                     <span className="font-bold text-ink">
@@ -113,45 +102,6 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
             <p className="mt-3 text-[11px] text-muted text-center">※ 모의계획이며 실제 신청이 아닙니다.</p>
           </div>
 
-          {checklist.length > 0 && (
-            <section className="space-y-2">
-              <h2 className="text-xs font-extrabold text-ink">온톨로지 규정 체크리스트</h2>
-              {checklist.map((item, i) => (
-                <div key={i} className="rounded-xl border border-line bg-canvas p-3 text-xs">
-                  <div className="flex items-start gap-2">
-                    {item.severity === "success" ? (
-                      <CheckCircle2 className="w-4 h-4 text-trust shrink-0 mt-0.5" />
-                    ) : (
-                      <AlertTriangle className="w-4 h-4 text-pri shrink-0 mt-0.5" />
-                    )}
-                    <div>
-                      <div className="font-extrabold text-ink">{item.title}</div>
-                      <p className="text-muted mt-0.5">{item.detail}</p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </section>
-          )}
-
-          {Array.isArray(snap.policy_citations) && snap.policy_citations.length > 0 && (
-            <section className="rounded-2xl border border-line bg-canvas p-4">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold text-trust mb-2">
-                <BookOpen className="w-4 h-4" />
-                <span>참고 정책·지침 원문 출처 ({snap.policy_citations.length}건)</span>
-              </div>
-              <ul className="space-y-2 text-[11px] text-ink/85">
-                {snap.policy_citations.slice(0, 4).map((c, i) => (
-                  <li key={i} className="bg-white rounded-xl p-2.5 border border-line">
-                    <div className="font-bold text-ink">
-                      {c.program_name} (p.{c.page_num}) — {c.section_title}
-                    </div>
-                    <div className="text-muted mt-0.5 truncate">{c.source_file}</div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
         </div>
       )}
     </MobileShell>

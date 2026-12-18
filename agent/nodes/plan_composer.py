@@ -181,7 +181,7 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
                 pd["usage_pct"] = round((cost / target_budget) * 100, 1) if target_budget > 0 else 0.0
                 plans.append(pd)
         except Exception as exc:
-            logger.warning("OpenRouter plan_composer fallback triggered: %s", exc)
+            logger.warning("OpenRouter plan_composer fallback (%s)", type(exc).__name__)
 
     if (
         len(plans) != 3

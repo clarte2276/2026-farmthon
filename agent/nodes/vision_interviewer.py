@@ -105,7 +105,7 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
                         needs.append(n)
                 ready = bool(out.ready_for_candidates or turn >= 4)
         except Exception as exc:
-            logger.warning("OpenRouter vision_interviewer fallback triggered: %s", exc)
+            logger.warning("OpenRouter vision_interviewer fallback (%s)", type(exc).__name__)
 
     if not reply:
         idx = min(turn - 1, len(FALLBACK_FOLLOWUPS) - 1)

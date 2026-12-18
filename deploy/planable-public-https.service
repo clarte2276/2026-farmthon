@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish Planable using a verified public IP certificate
+Wants=network-online.target
+After=network-online.target nginx.service planable.service
+Requires=nginx.service planable.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/planable/public-https.env
+ExecStart=/usr/local/libexec/planable-public-https
+TimeoutStartSec=5min

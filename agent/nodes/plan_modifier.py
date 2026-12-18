@@ -151,7 +151,7 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
             if cand_out is not None and len(cand_out.counts) == len(items):
                 result = cand_out
         except Exception as exc:
-            logger.warning("OpenRouter plan_modifier fallback triggered: %s", exc)
+            logger.warning("OpenRouter plan_modifier fallback (%s)", type(exc).__name__)
 
     if result is None:
         result = _deterministic_modify(items, base_counts, req, target_budget)

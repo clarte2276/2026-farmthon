@@ -9,18 +9,17 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from agent.graph import get_planable_graph
-from back.database import AsyncSessionLocal, init_db
+from back.config import settings
+from back.database import AsyncSessionLocal, purge_expired_data
 from back.main import app
-from back.models.session import SharedPlan
+from back.models.session import PlanSession, SharedPlan
 from back.services.voucher_calc import get_eligible_vouchers
 
 
 @pytest_asyncio.fixture
 async def client():
-    await init_db()
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with app.router.lifespan_context(app), AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
 
 
@@ -179,18 +178,20 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     )
     assert fin_ok.status_code == 200
     share_code = fin_ok.json()["share_code"]
-    assert len(share_code) == 8
+    assert len(share_code) == 16
     assert len(fin_ok.json()["policy_checklist"]) >= 1
     assert len(fin_ok.json()["policy_citations"]) >= 1
 
     # 10. Shared plan & Export text
-    shared = await client.get(f"/api/v1/plans/shared/{share_code}")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as reader:
+        shared = await reader.get(f"/api/v1/plans/shared/{share_code}")
     assert shared.status_code == 200
     assert shared.headers["Cache-Control"] == "no-store"
     assert shared.json()["share_code"] == share_code
     snapshot = shared.json()["snapshot"]
     assert sid not in shared.text
-    assert "birth_date" not in snapshot["profile"]
+    assert set(snapshot) == {"budget", "plan"}
+    assert "policy_checklist" not in shared.json()
     assert "1998-05-10" not in shared.text
     assert snapshot["plan"]["items"][0]["count"] == 1
 
@@ -285,7 +286,7 @@ async def test_ineligible_vouchers_excluded_and_multiturn_no_message_duplication
     blank = await client.post(f"/api/v1/agent/{sid}/vision/chat", json={"message": "  "})
     assert blank.status_code == 422
 
-    # Multi-turn vision chat must NOT duplicate messages in LangGraph MemorySaver
+    # Multi-turn vision chat must restore from SQLite without duplicate messages.
     for msg in ("바리스타를 배우고 싶어요", "카페에서 일하는 하루를 꿈꿔요"):
         r = await client.post(
             f"/api/v1/agent/{sid}/vision/chat",
@@ -294,9 +295,64 @@ async def test_ineligible_vouchers_excluded_and_multiturn_no_message_duplication
         )
         assert r.status_code == 200
 
-    snap = await get_planable_graph().aget_state({"configurable": {"thread_id": sid}})
-    # 1 initial greeting + 2 user turns + 2 assistant turns = 5 messages total (no duplication)
-    assert len(snap.values["messages"]) == 5
+    restored = (await client.get("/api/v1/sessions/current")).json()
+    assert restored["session_id"] == sid
+    assert [msg["role"] for msg in restored["chat_messages"]] == ["assistant", "user", "assistant", "user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_private_endpoints_require_signed_cookie(client: AsyncClient):
+    created = await client.post("/api/v1/sessions")
+    sid = created.json()["session_id"]
+    assert "HttpOnly" in created.headers["set-cookie"]
+    assert "samesite=strict" in created.headers["set-cookie"].lower()
+    assert created.headers["cache-control"] == "no-store"
+    assert (await client.get("/api/v1/sessions/current")).json()["session_id"] == sid
+    cookie = client.cookies.get("planable_session")
+    assert cookie
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        assert (await other.get(f"/api/v1/sessions/{sid}")).status_code == 404
+        assert (await other.put(f"/api/v1/sessions/{sid}/profile", json={})).status_code == 404
+        assert (await other.post(f"/api/v1/agent/{sid}/candidates/recommend")).status_code == 404
+        assert (await other.get(f"/api/v1/plans/{sid}/export-text")).status_code == 404
+        assert (await other.get("/api/v1/sessions/current", headers={"Cookie": f"planable_session={sid}"})).status_code == 404
+        await other.post("/api/v1/sessions")
+        assert (await other.get(f"/api/v1/sessions/{sid}")).status_code == 404
+        replacement = "0" if cookie[-1] != "0" else "1"
+        tampered = cookie[:-1] + replacement
+        assert (await other.get("/api/v1/sessions/current", headers={"Cookie": f"planable_session={tampered}"})).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_expired_private_data_and_shares_are_purged(client: AsyncClient):
+    sid = (await client.post("/api/v1/sessions")).json()["session_id"]
+    code = f"P{sid.replace('-', '')[:7].upper()}"
+    async with AsyncSessionLocal.begin() as db:
+        session = await db.get(PlanSession, sid)
+        session.created_at = datetime.now(timezone.utc) - timedelta(days=31)
+        db.add(SharedPlan(share_code=code, session_id=sid))
+    assert (await client.get("/api/v1/sessions/current")).status_code == 404
+    await purge_expired_data()
+    async with AsyncSessionLocal() as db:
+        assert await db.get(PlanSession, sid) is None
+        assert await db.get(SharedPlan, code) is None
+
+
+@pytest.mark.asyncio
+async def test_production_cookie_origin_and_validation_privacy(client: AsyncClient, monkeypatch):
+    monkeypatch.setattr(settings, "app_env", "production")
+    cross = await client.post("/api/v1/sessions", headers={"Origin": "https://elsewhere.invalid"})
+    assert cross.status_code == 403 and "set-cookie" not in cross.headers
+    assert cross.headers["cache-control"] == "no-store"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as browser:
+        created = await browser.post("/api/v1/sessions", headers={"Origin": "https://test"})
+        cookie = created.headers["set-cookie"]
+        assert cookie.startswith("__Host-planable_session=") and "Secure" in cookie
+        sid = created.json()["session_id"]
+        unexpected = "private-data-" * 30
+        malformed = await browser.put(f"/api/v1/sessions/{sid}/profile", json={"welfare_center": unexpected})
+        assert malformed.status_code == 422
+        assert unexpected not in malformed.text
 
 
 @pytest.mark.asyncio
@@ -352,7 +408,7 @@ async def test_legacy_shared_plan_hides_private_session_fields(client: AsyncClie
     res = await client.get("/api/v1/plans/shared/legacy00")
     assert res.status_code == 200
     assert res.json()["snapshot"]["plan"]["name"] == "이전 계획"
-    assert res.json()["snapshot"]["profile"] == {"sido": "제주특별자치도"}
+    assert set(res.json()["snapshot"]) == {"budget", "plan"}
     assert sid not in res.text
 
 

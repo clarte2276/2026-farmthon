@@ -49,7 +49,7 @@ back/
 | :--- | :--- | :--- |
 | `plan_sessions` | `id` (UUID PK), `writer_role`, `birth_date`, `sigungu_code`, `welfare_center`, `primary_disability`, `secondary_disabilities_json`, `severity`, `income_bracket`, `budget_json`, `ontology_context_json`, `candidates_json`, `plans_json`, `active_plan_index`, `status` (`draft`\|`confirmed`), `created_at`, `updated_at` | 이용자별 모의계획 전체 상태 스냅샷 |
 | `chat_messages` | `id` (PK), `session_id` (FK), `step` (`vision`\|`simulation`), `role` (`user`\|`assistant`), `content`, `metadata_json`, `created_at` | Step 02 비전 인터뷰 및 Step 05 AI 수정 요청 대화 이력 |
-| `shared_plans` | `share_code` (8자리 고유코드 PK), `session_id` (FK), `plan_snapshot_json`, `policy_checklist_json`, `expires_at`, `created_at` | Step 06 최종 모의 이용계획서 공유용 불변 스냅샷 |
+| `shared_plans` | `share_code` (신규 16자리 난수 PK), `session_id` (FK), `plan_snapshot_json`, `expires_at`, `created_at` | 계획 항목과 금액만 담은 읽기 전용 스냅샷 |
 
 ## 4. 핵심 REST & SSE API 명세 (`/api/v1`)
 
@@ -68,8 +68,9 @@ back/
 
 | Method | Endpoint | 설명 |
 | :--- | :--- | :--- |
-| `POST` | `/api/v1/sessions` | 새 모의계획 세션 생성 → `session_id` 발급 |
-| `GET` | `/api/v1/sessions/{session_id}` | 저장된 세션 상태 전체 복원 (모바일 새로고침 복구용) |
+| `POST` | `/api/v1/sessions` | 새 세션 생성 및 서명된 HttpOnly 쿠키 발급 (`session_id`는 인증 수단 아님) |
+| `GET` | `/api/v1/sessions/current` | 같은 브라우저의 쿠키로 저장된 세션 복원 |
+| `GET` | `/api/v1/sessions/{session_id}` | 일치하는 쿠키로만 해당 세션 조회 |
 | `PUT` | `/api/v1/sessions/{session_id}/profile` | **Step 01-A 저장** + `agent`의 `validate_profile` 노드 실행 → 시범지역(R1), 지역 등급(R2/R3), 무장애 POI, 건보 사각지대(R7) 진단 결과 반환 |
 | `PUT` | `/api/v1/sessions/{session_id}/budget` | **Step 01-B 저장** + 서버 측 바우처 자격·전환 한도(월 전환액, N개월 총 한도, 22시간 차감 경고) 검증 후 저장 |
 
@@ -88,8 +89,8 @@ back/
 
 | Method | Endpoint | 설명 |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/plans/shared/{share_code}` | 읽기 전용 요약 조회. 편집용 세션 ID와 생년월일은 제외하고, 만료 시 `410` 반환. 다시 확정하면 기존 스냅샷과 별도 링크 발급 |
-| `GET` | `/api/v1/plans/{session_id}/export-text` | 확정된 계획의 이메일·카카오톡 복사용 정형 텍스트 요약 생성 (`플랜에이블 개인예산 모의 이용계획서`) |
+| `GET` | `/api/v1/plans/shared/{share_code}` | 계획 항목과 금액만 조회. 생년월일, 지역, 대화 및 개인별 체크리스트 제외. 다시 확정하면 기존 스냅샷과 별도 링크 발급 |
+| `GET` | `/api/v1/plans/{session_id}/export-text` | 작성자 쿠키가 있어야 조회하는 민감정보 포함 텍스트. 이메일·카카오톡 버튼은 이 텍스트 대신 공유 링크만 사용 |
 
 ## 5. 서버 측 바우처 및 예산 검증 로직 (`services/voucher_calc.py`)
 
@@ -110,6 +111,6 @@ back/
 ## 6. 에러 처리 및 보안 규칙
 
 - **표준 에러 포맷**: `{"error_code": "BUDGET_EXCEEDED", "message": "예산을 50,000원 초과했습니다.", "detail": {...}}`
-- **API 키 격리**: `OPENROUTER_API_KEY`, `LANGSMITH_API_KEY`는 오직 백엔드 `.env`에서만 읽으며 프론트엔드 응답·로그에 절대 노출하지 않습니다.
-- **CORS & Rate Limiting**: `.env`의 `CORS_ORIGINS`만 허용하고, LLM 호출 엔드포인트(`/api/v1/agent/*`)에는 세션당 분당 요청 제한(예: 20 req/min)을 적용합니다.
-- **헬스체크**: `GET /health`에서 (1) DB 연결, (2) `final_ontology.ttl` 로드 상태(3,181개 개체), (3) `OPENROUTER_API_KEY` 설정 여부를 JSON으로 반환합니다.
+- **자격 증명 및 보관**: 운영 쿠키는 Secure·HttpOnly·SameSite=Strict를 사용합니다. 세션과 공유 링크는 작성 시작부터 최대 30일 뒤 만료되며 만료 데이터는 주기적으로 정리합니다. 시연 배포는 외부 LLM·추적을 사용하지 않습니다.
+- **엑세스 제어**: 운영에서는 CORS를 끄고 허용된 호스트와 동일 출처의 변경 요청만 처리합니다. 프록시와 API에서 요청 제한을 적용하고 API 응답은 캐시하지 않습니다.
+- **헬스체크**: 운영 `GET /health`는 프록시 외부에 노출하지 않으며, 내부에 준비 상태(`200` 또는 `503`)만 반환합니다.

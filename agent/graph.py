@@ -51,7 +51,7 @@ def route_budget_check(state: PlanableAgentState) -> Literal["recompose", "done"
     return "done"
 
 
-def build_planable_graph(checkpointer: Optional[MemorySaver] = None):
+def build_planable_graph(checkpointer: Optional[MemorySaver] | Literal[False] = None):
     """Compile the unified 6-stage Planable StateGraph."""
     builder = StateGraph(PlanableAgentState)
 
@@ -95,7 +95,7 @@ def build_planable_graph(checkpointer: Optional[MemorySaver] = None):
 
     builder.add_edge("policy_grounder", END)
 
-    return builder.compile(checkpointer=checkpointer or MemorySaver())
+    return builder.compile(checkpointer=MemorySaver() if checkpointer is None else checkpointer)
 
 
 _GRAPH = None
@@ -104,7 +104,8 @@ _GRAPH = None
 def get_planable_graph():
     global _GRAPH
     if _GRAPH is None:
-        _GRAPH = build_planable_graph()
+        # API requests hydrate from SQLite so no second, unbounded copy of private data is kept.
+        _GRAPH = build_planable_graph(checkpointer=False)
     return _GRAPH
 
 

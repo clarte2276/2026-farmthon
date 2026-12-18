@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from datetime import datetime, timezone
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -16,6 +17,14 @@ from back.models.session import ChatMessage, PlanSession
 from back.schemas.profile import BudgetUpdateRequest, ProfileUpdateRequest, SessionStateResponse
 from back.services.agent_runner import run_agent_stage, session_to_profile_dict
 from back.services.voucher_calc import calculate_budget_from_request, compute_age, get_eligible_vouchers
+from back.session_access import (
+    get_cookie_session_id,
+    require_session_access,
+    require_session_write_access,
+    session_expires_at,
+    session_not_found,
+    set_session_cookie,
+)
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 
@@ -100,16 +109,13 @@ async def get_session_or_404(db: AsyncSession, session_id: str) -> PlanSession:
     )
     res = await db.execute(stmt)
     sess = res.scalar_one_or_none()
-    if not sess:
-        raise HTTPException(
-            status_code=404,
-            detail={"error_code": "SESSION_NOT_FOUND", "message": "세션을 찾을 수 없습니다."},
-        )
+    if not sess or session_expires_at(sess.created_at) <= datetime.now(timezone.utc):
+        raise session_not_found()
     return sess
 
 
 @router.post("", response_model=SessionStateResponse, status_code=201)
-async def create_session(db: AsyncSession = Depends(get_db)):
+async def create_session(response: Response, db: AsyncSession = Depends(get_db)):
     sess = PlanSession(current_step=1, status="draft")
     db.add(sess)
     await db.flush()
@@ -124,16 +130,22 @@ async def create_session(db: AsyncSession = Depends(get_db)):
     )
     await db.commit()
     sess = await get_session_or_404(db, sess.id)
+    set_session_cookie(response, sess.id, sess.created_at)
     return serialize_session(sess)
 
 
-@router.get("/{session_id}", response_model=SessionStateResponse)
+@router.get("/current", response_model=SessionStateResponse)
+async def get_current_session(request: Request, db: AsyncSession = Depends(get_db)):
+    return serialize_session(await get_session_or_404(db, get_cookie_session_id(request)))
+
+
+@router.get("/{session_id}", response_model=SessionStateResponse, dependencies=[Depends(require_session_access)])
 async def get_session(session_id: str, db: AsyncSession = Depends(get_db)):
     sess = await get_session_or_404(db, session_id)
     return serialize_session(sess)
 
 
-@router.put("/{session_id}/profile", response_model=SessionStateResponse)
+@router.put("/{session_id}/profile", response_model=SessionStateResponse, dependencies=[Depends(require_session_write_access)])
 async def update_profile(
     session_id: str,
     payload: ProfileUpdateRequest,
@@ -211,7 +223,7 @@ async def update_profile(
     return serialize_session(sess)
 
 
-@router.put("/{session_id}/budget", response_model=SessionStateResponse)
+@router.put("/{session_id}/budget", response_model=SessionStateResponse, dependencies=[Depends(require_session_write_access)])
 async def update_budget(
     session_id: str,
     payload: BudgetUpdateRequest,

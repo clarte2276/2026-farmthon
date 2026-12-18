@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { formatWon } from "../api/client";
 import { fetchDisabilities } from "../api/meta";
-import { fetchExportText } from "../api/planable";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
@@ -28,7 +27,6 @@ const VOUCHER_SHORT_NAMES: Record<string, string> = {
 
 export const Step06FinalPlanPage: React.FC = () => {
   const { session, activePlanIndex, setStep, resetSession, setTtsText, showToast } = usePlanStore();
-  const [exportText, setExportText] = useState("");
   const [showFallbackCopy, setShowFallbackCopy] = useState(false);
   const disabilitiesQuery = useQuery({ queryKey: ["meta-disabilities"], queryFn: fetchDisabilities });
 
@@ -63,14 +61,6 @@ export const Step06FinalPlanPage: React.FC = () => {
   }, [budget.vouchers]);
 
   useEffect(() => {
-    if (session?.session_id) {
-      fetchExportText(session.session_id)
-        .then((res) => setExportText(res.text))
-        .catch(() => {});
-    }
-  }, [session?.session_id, activePlanIndex, plan?.total_cost]);
-
-  useEffect(() => {
     if (plan) {
       setTtsText(
         `6단계 최종 결정. 플랜에이블 개인예산 모의 이용계획서가 완성되었어요. 총 사용 예정 금액은 ${formatWon(plan.total_cost)}이고 남은 예산은 ${formatWon(plan.remaining_budget)}이에요. 아래 온톨로지 규정 체크리스트를 꼭 확인해 주세요.`,
@@ -78,16 +68,11 @@ export const Step06FinalPlanPage: React.FC = () => {
     }
   }, [plan, setTtsText]);
 
-  const fullShareText = useMemo(() => {
-    const shareUrl = session?.share_code
-      ? `${window.location.origin}/shared/${session.share_code}`
-      : "";
-    return shareUrl ? `${exportText}\n\n공유 링크: ${shareUrl}` : exportText;
-  }, [exportText, session?.share_code]);
+  const shareUrl = session?.share_code ? `${window.location.origin}/shared/${session.share_code}` : "";
 
   const handleCopyShare = async () => {
     try {
-      await navigator.clipboard.writeText(fullShareText);
+      await navigator.clipboard.writeText(shareUrl);
       showToast("카카오톡·메신저에 붙여넣을 수 있도록 복사했어요!");
     } catch {
       setShowFallbackCopy(true);
@@ -96,7 +81,7 @@ export const Step06FinalPlanPage: React.FC = () => {
 
   const handleEmailShare = () => {
     const subject = encodeURIComponent("플랜에이블 개인예산 모의 이용계획서");
-    const body = encodeURIComponent(fullShareText);
+    const body = encodeURIComponent(shareUrl);
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
@@ -119,6 +104,7 @@ export const Step06FinalPlanPage: React.FC = () => {
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
+              disabled={!shareUrl}
               onClick={handleEmailShare}
               className="touch-btn rounded-xl border border-line bg-white text-xs font-extrabold text-ink inline-flex items-center justify-center gap-1"
             >
@@ -126,6 +112,7 @@ export const Step06FinalPlanPage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={!shareUrl}
               onClick={handleCopyShare}
               className="touch-btn rounded-xl border border-acc/40 bg-peach text-xs font-extrabold text-pri inline-flex items-center justify-center gap-1"
             >
@@ -140,7 +127,7 @@ export const Step06FinalPlanPage: React.FC = () => {
             </button>
           </div>
           <p className="text-[11px] text-muted">
-            이메일·카톡에는 장애유형 등이 담긴 요약이 포함돼요. 링크는 받은 사람이 볼 수 있어요.
+            이메일·카톡에는 링크만 들어가요. 서비스에 접속할 수 있고 링크를 받은 사람은 계획 항목과 금액을 볼 수 있어요.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -338,7 +325,7 @@ export const Step06FinalPlanPage: React.FC = () => {
           <textarea
             readOnly
             rows={6}
-            value={fullShareText}
+            value={shareUrl}
             className="w-full rounded-xl border border-line bg-white p-2 text-xs text-ink"
           />
         </div>

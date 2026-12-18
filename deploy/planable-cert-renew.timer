@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for Planable TLS certificate renewal twice daily
+
+[Timer]
+OnCalendar=*-*-* 01,13:15:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
