@@ -60,7 +60,7 @@ def _save_recommendation(sess: PlanSession, out: dict[str, Any]) -> None:
 def _recommendation_payload(sess: PlanSession, out: dict[str, Any]) -> dict[str, Any]:
     return {
         "session_id": sess.id,
-        "candidates": [item_view(c) for c in out.get("candidates") or []],
+        "candidates": [item_view(c, sido=sess.sido, sigungu=sess.sigungu) for c in out.get("candidates") or []],
         "policy_citations": out.get("policy_citations") or [],
         "assistant_reply": out.get("assistant_reply", ""),
         "response_source": out.get("response_source", "local_rules"),
@@ -130,11 +130,11 @@ async def vision_chat(
         return response_payload
 
     async def event_gen():
-        # Stream reply smoothly in natural chunks for mobile typing UX
-        chunk_size = 6
+        # Stream reply smoothly in small chunks at a comfortable reading pace
+        chunk_size = 3
         for i in range(0, len(reply), chunk_size):
             yield sse_event("token", {"token": reply[i : i + chunk_size]})
-            await asyncio.sleep(0.015)
+            await asyncio.sleep(0.032)
         yield sse_event("state", response_payload)
         yield sse_event("done", {"ok": True})
 
@@ -234,9 +234,10 @@ async def compose_plans(
     sess.current_step = 4
     await db.commit()
 
+    views = [plan_view(p, loads_json(sess.budget_json, {}), sido=sess.sido, sigungu=sess.sigungu) for p in plans]
     return {
         "session_id": sess.id,
-        "plans": plans,
+        "plans": views,
         "active_plan_index": 0,
         "budget_valid": bool(out.get("budget_valid", True)),
         "budget_overflow_amount": int(out.get("budget_overflow_amount") or 0),
@@ -287,7 +288,7 @@ async def modify_plan(
     sess.current_step = 5
     await db.commit()
 
-    views = [plan_view(p, loads_json(sess.budget_json, {})) for p in updated_plans]
+    views = [plan_view(p, loads_json(sess.budget_json, {}), sido=sess.sido, sigungu=sess.sigungu) for p in updated_plans]
     active = views[payload.active_plan_index]
     return {
         "session_id": sess.id,

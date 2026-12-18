@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { MobileShell } from "./components/layout/MobileShell";
 import { SharedPlanPage } from "./pages/SharedPlanPage";
@@ -36,6 +36,12 @@ export const App: React.FC = () => {
       initSession();
     }
   }, [shareCode, initSession]);
+
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [step, shareCode]);
 
   if (shareCode) {
     return (

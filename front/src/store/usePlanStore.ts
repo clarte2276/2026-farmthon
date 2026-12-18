@@ -127,7 +127,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   setStep: (step) => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     set({ step });
   },
 
