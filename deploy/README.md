@@ -15,7 +15,21 @@ gcloud compute ssh USER@VM --project=PROJECT --zone=ZONE --tunnel-through-iap --
 
 세션은 작성한 브라우저에 귀속됩니다. 터널 모드에서 복사한 `localhost` 공유 링크는 동일한 터널을 열 수 있는 사람만 사용할 수 있습니다. 시연용 예시 데이터를 사용하고, 운영 앱과 공유 링크에 실제 민감정보를 넣지 마세요.
 
-## 서비스 설치·업데이트
+## 설치된 VM에서 웹 서비스 관리
+
+브라우저 SSH에서 저장소 폴더로 이동한 뒤 **sudo 없이** `./server.sh`를 실행하세요. 메뉴 대신 아래 명령을 직접 써도 됩니다. 필요한 시스템 작업은 명령 안에서 `sudo`로 처리합니다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `./server.sh start` / `./server.sh stop` | 웹 서비스만 켜기 / 끄기. VM과 SSH, 기존 재부팅 자동 시작 설정은 유지합니다. |
+| `./server.sh restart` | 이미 배포된 백엔드를 재시작하고 Nginx 설정을 다시 불러옵니다. |
+| `./server.sh build` | 테스트와 프론트 빌드만 수행합니다. 운영 사이트는 바뀌지 않습니다. |
+| `./server.sh deploy` | 테스트·빌드 후 현재 작업 폴더의 코드를 반영합니다. 설치 후 사이트 검사에 실패하면 기존 앱과 빌드로 복구합니다. |
+| `./server.sh status` / `./server.sh logs` | 실행 상태와 배포 버전 / 최근 백엔드 로그를 확인합니다. |
+
+배포 명령은 `/etc/planable/backend.env`와 운영 DB를 덮어쓰지 않습니다. `stop`은 이번 VM의 Nginx가 플랜에이블 전용일 때만 실행됩니다.
+
+## 서비스 최초 설치·수동 업데이트
 
 1. `nginx`, `python3-venv`를 설치합니다. 일반 사용자로 Python 3.13 가상환경에 `pip install --only-binary=:all: -r back/requirements.lock`을 실행하고, `cd front && npm ci --ignore-scripts && npm run build`로 프론트를 빌드합니다.
 2. 가상환경을 `/opt/planable/venv`에, `back/`·`agent/`의 Python 소스와 런타임 데이터 `data/final_ontology.ttl`, `data/final_ontology_schema.ttl`, `data/final_policy_chunks.jsonl`을 `/opt/planable/app/`의 같은 상대 경로에 설치합니다. `front/dist/`의 **빌드 결과만** `/var/www/planable/`에 배치합니다. 앱 코드·빌드·가상환경은 root 소유이며 서비스 계정에는 읽기/실행 권한만 부여합니다. 업데이트할 때 `.env`, `.git`, 로컬 DB, 개발 서버 소스를 웹 루트에 복사하지 마세요.
@@ -42,7 +56,7 @@ gcloud compute ssh USER@VM --project=PROJECT --zone=ZONE --tunnel-through-iap --
 - `nginx-openrouter.conf`를 `/etc/nginx/conf.d/planable-openrouter.conf`에 설치합니다. FastAPI의 외부 네트워크 제한은 그대로 유지합니다. 로컬 `127.0.0.1:8091` 릴레이는 고정된 OpenRouter 채팅 엔드포인트에만 인증서 검증을 거쳐 전송합니다. `8091`을 방화벽에 추가하지 않습니다.
 - `/etc/planable/backend.env`에서 `PLANABLE_LOCAL_AGENT_ONLY=false`, `OPENROUTER_BASE_URL=http://127.0.0.1:8091/api/v1`, `OPENROUTER_MODEL=openai/gpt-6.2-sol`, `OPENROUTER_REASONING_MODEL=openai/gpt-6.2-sol`, 실제 `OPENROUTER_API_KEY`, `OPENROUTER_REQUIRE_ZDR=true`를 설정합니다. LangSmith 추적은 끈 상태로 유지하세요.
 - 해커톤 배포는 `AGENT_RATE_LIMIT_PER_MIN=0`이며 `OPENROUTER_DAILY_CALL_LIMIT`과 `OPENROUTER_QUOTA_PATH`를 설정하지 않아 서버의 분당·일일 호출 횟수 제한이 없습니다. OpenRouter 계정과 공급자 한도는 따로 적용됩니다. 요청 크기·동시 연결 등의 서버 보호는 유지합니다.
-- `nginx -t` 및 서비스 재시작 후 예시 대화의 `OpenRouter 모델 사용` 표시를 확인합니다. 모델 호출이 실패하면 `로컬 규칙 사용`으로 표시됩니다.
+- `nginx -t` 및 서비스 재시작 후 예시 대화에서 AI 응답에 `AI 추천` 배지가 표시되는지 확인합니다. 규칙 기반 응답에는 배지가 표시되지 않습니다.
 
 ## 공개 HTTPS로 전환할 때
 

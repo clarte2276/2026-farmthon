@@ -42,9 +42,21 @@ def test_vision_discards_model_answer_that_invents_cafe_context():
     with (patch("agent.nodes.vision_interviewer.has_valid_openrouter_key", return_value=True),
           patch("agent.nodes.vision_interviewer.get_openrouter_llm", return_value=fake)):
         result = vision_interviewer_node({"user_message": "친구를 만나고 싶어"})
+    fake.with_structured_output.assert_called_once_with(VisionTurnOutput)
     assert result["response_source"] == "local_rules"
     assert "친구" in result["assistant_reply"] and "카페" not in result["assistant_reply"]
     assert "커피" not in result["vision_summary"]["keywords"]
+
+
+def test_vision_uses_grounded_model_reply_when_available():
+    fake = MagicMock()
+    reply = "공원 사진을 찍어 보고 싶으시군요. 어떤 풍경부터 담아 보고 싶으세요?"
+    fake.with_structured_output.return_value.invoke.return_value = VisionTurnOutput(reply=reply, keywords=["사진"])
+    with (patch("agent.nodes.vision_interviewer.has_valid_openrouter_key", return_value=True),
+          patch("agent.nodes.vision_interviewer.get_openrouter_llm", return_value=fake)):
+        result = vision_interviewer_node({"user_message": "공원 사진을 찍어 보고 싶어요."})
+    fake.with_structured_output.assert_called_once_with(VisionTurnOutput)
+    assert result["response_source"] == "openrouter" and result["assistant_reply"] == reply
 
 
 def test_policy_projection_flattens_saved_markup_and_uses_plain_badges():

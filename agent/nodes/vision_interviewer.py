@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
 from agent.presentation import plain_text
 from agent.prompts import VISION_INTERVIEWER_SYSTEM_PROMPT
-from agent.state import PlanableAgentState
+from agent.state import PlanableAgentState, VisionTurnOutput
 
 logger = logging.getLogger(__name__)
 
