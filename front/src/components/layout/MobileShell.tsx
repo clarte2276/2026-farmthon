@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Volume2, VolumeX, Type } from "lucide-react";
+import ontoriLogo from "../../assets/ontori-logo.png";
 import { usePlanStore, type WizardStep } from "../../store/usePlanStore";
 import { useSpeechTTS } from "../../hooks/useSpeechTTS";
 
@@ -18,6 +19,7 @@ interface MobileShellProps {
   footer?: React.ReactNode;
   stepNum?: number;
   hideProgress?: boolean;
+  onBrandClick?: () => void;
 }
 
 export const MobileShell: React.FC<MobileShellProps> = ({
@@ -25,8 +27,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   footer,
   stepNum,
   hideProgress = false,
+  onBrandClick,
 }) => {
-  const { step, bigFont, toggleBigFont, ttsText, toast, clearToast } = usePlanStore();
+  const { step, resetSession, bigFont, toggleBigFont, ttsText, toast, clearToast } = usePlanStore();
   const { speaking, toggle, stop } = useSpeechTTS();
   const current = stepNum ?? STEP_INDEX[step];
   const headerRef = useRef<HTMLElement>(null);
@@ -52,17 +55,24 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       {/* Top sticky accessibility header */}
       <header ref={headerRef} className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-line px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-extrabold text-[1rem] tracking-tight text-ink whitespace-nowrap">
-            <span className="inline-grid place-items-center w-6 h-6 rounded-md bg-acc text-white text-xs font-black shrink-0">
-              P
-            </span>
-            <span>플랜에이블</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => (onBrandClick ? onBrandClick() : resetSession())}
+            aria-label="온토리 처음부터 다시 시작"
+            className="flex items-center gap-1.5 font-extrabold text-[1rem] tracking-tight text-ink whitespace-nowrap rounded-lg py-0.5 pr-1.5 -ml-1 pl-1 hover:bg-peach/70 active:scale-[0.98] transition"
+          >
+            <img
+              src={ontoriLogo}
+              alt=""
+              className="w-7 h-7 object-contain shrink-0"
+            />
+            <span>온토리</span>
+          </button>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => toggle(ttsText || "플랜에이블 개인예산 모의계획 서비스입니다.")}
+              onClick={() => toggle(ttsText || "온토리 개인예산 모의계획 서비스입니다.")}
               aria-pressed={speaking}
               className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap transition ${
                 bigFont ? "min-h-[48px] px-3" : ""

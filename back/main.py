@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Planable (플랜에이블) API",
+    title="온토리 (Ontori) API",
     version="1.0.0",
     description="2026-farmthon 장애인 개인예산 모의계획 FastAPI + LangGraph Neuro-Symbolic 서버",
     lifespan=lifespan,

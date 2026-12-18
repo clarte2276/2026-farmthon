@@ -59,6 +59,26 @@ def test_vision_uses_grounded_model_reply_when_available():
     assert result["response_source"] == "openrouter" and result["assistant_reply"] == reply
 
 
+def test_vision_calls_llm_first_for_multiturn_certificate_chat():
+    fake = MagicMock()
+    fake.with_structured_output.return_value.invoke.side_effect = [
+        VisionTurnOutput(reply="취업에 도움이 되는 자격증을 준비하려 하시는군요. 관심 있는 분야가 있으세요?", keywords=["자격증", "취업"]),
+        VisionTurnOutput(
+            reply="IT 분야 자격증을 생각하고 계시군요. 정보처리기사나 컴퓨터활용능력처럼 염두에 둔 시험이 있나요?",
+            keywords=["IT", "자격증"],
+            goals=["IT 관련 자격증 취득"],
+        ),
+    ]
+    with (patch("agent.nodes.vision_interviewer.has_valid_openrouter_key", return_value=True),
+          patch("agent.nodes.vision_interviewer.get_openrouter_llm", return_value=fake)):
+        t1 = vision_interviewer_node({"user_message": "나는 자격증을 따서 취업을 할거에요"})
+        t2 = vision_interviewer_node({"user_message": "저는 it관련 자격증을 따고 싶어요", "messages": t1["messages"]})
+    assert t1["response_source"] == "openrouter" and t2["response_source"] == "openrouter"
+    assert t1["assistant_reply"] != t2["assistant_reply"]
+    assert "IT" in t2["vision_summary"]["keywords"]
+    assert fake.with_structured_output.return_value.invoke.call_count == 2
+
+
 def test_policy_projection_flattens_saved_markup_and_uses_plain_badges():
     rule = next(r for r in get_ontology_store().rules.values() if "자세보조용구" in r["korean_name"])
     detail = policy_detail(rule["inspection_detail"])
@@ -98,7 +118,7 @@ def test_all_ontori_assets_are_240_pixels_and_loading_respects_reduced_motion():
     assets = list((FRONT / "public/ontori").glob("*.webp"))
     assert {path.stem for path in assets} == names
     assert all(_webp_width(p) == 240 for p in assets)
-    assert len(list((ROOT / "docs/온토리").glob("*.png"))) == 16
+    assert len(list((ROOT / "docs/온토리").glob("*.png"))) == 17
     component = (FRONT / "src/components/common/Ontori.tsx").read_text()
     assert component.count('alt=""') == 2
     css = (FRONT / "src/styles/tokens.css").read_text()
