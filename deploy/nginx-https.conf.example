@@ -1,11 +1,18 @@
-# Activate only after a trusted certificate is issued. Replace every @HOST@
-# with the certificate's DNS name or reserved public IPv4 (never $http_host).
+# Activate only after a trusted certificate is issued. Replace @HOST@ with the
+# certificate's DNS name (e.g. ontoli.duckdns.org) or reserved public IPv4.
 server {
     listen 80 default_server;
+    server_name _;
+    server_tokens off;
+    access_log off;
+    return 421;
+}
+
+server {
+    listen 80;
     server_name @HOST@;
     server_tokens off;
     access_log off;
-    if ($host != @HOST@) { return 421; }
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/lib/planable-acme;

@@ -1,11 +1,11 @@
 [Unit]
-Description=Renew the Planable public TLS certificate when due
+Description=Renew the Planable public TLS certificates when due
 Wants=network-online.target
 After=network-online.target nginx.service
 
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/planable/public-https.env
-ExecCondition=/usr/bin/test -f /etc/letsencrypt/renewal/${PUBLIC_IPV4}.conf
-ExecStart=/opt/planable-certbot/bin/certbot renew --non-interactive --quiet --no-random-sleep-on-renew --cert-name ${PUBLIC_IPV4} --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"
+ExecCondition=/usr/bin/test -d /etc/letsencrypt/renewal
+ExecStart=/opt/planable-certbot/bin/certbot renew --non-interactive --quiet --no-random-sleep-on-renew --deploy-hook "/usr/sbin/nginx -t && /usr/sbin/systemctl reload nginx"
 TimeoutStartSec=10min

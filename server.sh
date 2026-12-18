@@ -18,10 +18,15 @@ usage() {
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-public_ip() {
-    local ip
+public_host() {
+    local domain ip
+    domain=$(sudo awk -F= '$1 == "PUBLIC_DOMAIN" {print $2}' /etc/planable/public-https.env)
+    if [[ $domain =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+        printf '%s' "$domain"
+        return
+    fi
     ip=$(sudo awk -F= '$1 == "PUBLIC_IPV4" {print $2}' /etc/planable/public-https.env)
-    [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || fail '공개 IP 설정을 확인해 주세요: /etc/planable/public-https.env'
+    [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || fail '공개 도메인 또는 IP 설정을 확인해 주세요: /etc/planable/public-https.env'
     printf '%s' "$ip"
 }
 
@@ -54,8 +59,8 @@ status() {
 }
 
 start() {
-    local ip
-    ip=$(public_ip)
+    local host
+    host=$(public_host)
     sudo nginx -t
     if [[ ${1:-} == restart ]]; then
         sudo systemctl start "$PROXY"
@@ -66,12 +71,12 @@ start() {
     fi
     sudo systemctl start "$RENEW"
     wait_backend
-    # An IP certificate can expire while nginx was stopped for several days.
-    if ! sudo openssl x509 -checkend 0 -noout -in "/etc/letsencrypt/live/$ip/cert.pem" >/dev/null; then
+    # A certificate can expire while nginx was stopped for several days.
+    if ! sudo openssl x509 -checkend 0 -noout -in "/etc/letsencrypt/live/$host/cert.pem" >/dev/null; then
         sudo systemctl start planable-cert-renew.service
     fi
-    curl --noproxy '*' -fsS --max-time 8 --connect-to "$ip:443:127.0.0.1:443" "https://$ip/" -o /dev/null
-    printf '서버가 실행 중입니다: https://%s/\n' "$ip"
+    curl --noproxy '*' -fsS --max-time 8 --connect-to "$host:443:127.0.0.1:443" "https://$host/" -o /dev/null
+    printf '서버가 실행 중입니다: https://%s/\n' "$host"
 }
 
 stop() {
@@ -180,7 +185,7 @@ chmod 0755 "$stage"
 while IFS= read -r -d '' file; do
     install -D -m 0644 "$repo/$file" "$stage/$file"
 done < <(cd "$repo" && find agent back -type f -name '*.py' -print0)
-for file in final_ontology.ttl final_ontology_schema.ttl final_policy_chunks.jsonl; do
+for file in final_ontology.ttl final_ontology_schema.ttl final_policy_chunks.jsonl local_programs.jsonl; do
     install -D -m 0644 "$repo/data/$file" "$stage/data/$file"
 done
 printf '%s\n' "$revision" > "$stage/.release"
@@ -235,8 +240,8 @@ INSTALL
 }
 
 deploy() (
-    local ip revision temp='' candidate=''
-    ip=$(public_ip)
+    local host revision temp='' candidate=''
+    host=$(public_host)
     build
     revision=$(git rev-parse --short HEAD)
     if [[ -n $(git status --short --untracked-files=normal) ]]; then revision+="-worktree"; fi
@@ -248,7 +253,7 @@ deploy() (
         "$candidate/bin/python" -m pip --disable-pip-version-check install -q --only-binary=:all: -r back/requirements.lock
         "$candidate/bin/python" -m pip check
     fi
-    install_release "$ip" "$revision" "$candidate"
+    install_release "$host" "$revision" "$candidate"
 )
 
 if [[ $# -eq 0 && -t 0 ]]; then
