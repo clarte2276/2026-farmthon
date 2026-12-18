@@ -1,0 +1,84 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --pri: #bf410d;
+  --acc: #f2701f;
+  --peach: #fff1e8;
+  --green: #0f5c4a;
+  --mint: #eaf5ef;
+  --line: #e6e3e0;
+  --mut: #78716c;
+  --ink: #1c1917;
+  --canvas: #faf8f6;
+  --rose: #be123c;
+  --rose-bg: #fff1f2;
+  font-size: 15px;
+}
+
+html[data-big="true"] {
+  font-size: 18px;
+}
+
+body {
+  margin: 0;
+  background: #eeebe8;
+  color: var(--ink);
+  font-family: "Pretendard", "Noto Sans KR", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mobile-shell {
+  max-width: 440px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  background: #ffffff;
+  box-shadow: 0 0 28px rgba(28, 25, 23, 0.08);
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 440px) {
+  body {
+    background: #ffffff;
+  }
+  .mobile-shell {
+    max-width: 100vw;
+    box-shadow: none;
+  }
+}
+
+.touch-btn {
+  min-height: 44px;
+}
+
+html[data-big="true"] .touch-btn {
+  min-height: 48px;
+}
+
+.safe-bottom {
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+
+/* Mobile-friendly wheel picker scrollbar hide */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .mobile-shell {
+    max-width: 100% !important;
+    box-shadow: none !important;
+  }
+}

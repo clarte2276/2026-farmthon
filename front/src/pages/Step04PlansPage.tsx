@@ -1,0 +1,241 @@
+import React, { useEffect, useState } from "react";
+import { Info, RefreshCw, Sparkles } from "lucide-react";
+import { formatWon } from "../api/client";
+import { composePlans, getSession } from "../api/planable";
+import { DonutBudgetChart } from "../components/common/DonutBudgetChart";
+import { LoadingSteps, type ProgressStepItem } from "../components/common/LoadingSteps";
+import { OntologyBadge } from "../components/common/OntologyBadge";
+import { MobileShell } from "../components/layout/MobileShell";
+import { StepHeader } from "../components/layout/StepHeader";
+import { usePlanStore } from "../store/usePlanStore";
+
+export const Step04PlansPage: React.FC = () => {
+  const {
+    session,
+    setSession,
+    setStep,
+    selectedCandidateIds,
+    activePlanIndex,
+    setActivePlanIndex,
+    setTtsText,
+    showToast,
+  } = usePlanStore();
+
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [steps, setSteps] = useState<ProgressStepItem[]>([
+    { step: 1, label: "고른 활동 정리하기", status: "active" },
+    { step: 2, label: "예산에 맞게 횟수 나누기", status: "pending" },
+    { step: 3, label: "조합 3가지 만들기", status: "pending" },
+  ]);
+
+  const plans = session?.plans || [];
+  const targetBudget =
+    session?.budget?.target_budget || session?.budget?.total_limit || 1_000_000;
+
+  const runCompose = async () => {
+    if (!session) return;
+    const ids =
+      selectedCandidateIds.length > 0
+        ? selectedCandidateIds
+        : session.candidates.slice(0, 3).map((c) => c.id);
+    if (ids.length === 0) {
+      setStep("3");
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg(null);
+    setSteps([
+      { step: 1, label: "고른 활동 정리하기", status: "done" },
+      { step: 2, label: "예산에 맞게 횟수 나누기", status: "active" },
+      { step: 3, label: "조합 3가지 만들기", status: "pending" },
+    ]);
+
+    try {
+      await composePlans(session.session_id, ids);
+      setSteps([
+        { step: 1, label: "고른 활동 정리하기", status: "done" },
+        { step: 2, label: "예산에 맞게 횟수 나누기", status: "done" },
+        { step: 3, label: "조합 3가지 만들기", status: "done" },
+      ]);
+      const refreshed = await getSession(session.session_id);
+      setSession(refreshed);
+      setActivePlanIndex(0);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "계획 조합을 만드는 중 오류가 생겼어요.");
+      showToast(err?.message || "조합 생성 실패");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    // Re-compose if plans are empty or selection changed compared to session
+    const prevSel = (session?.selected_candidate_ids || []).join(",");
+    const curSel = selectedCandidateIds.join(",");
+    if (session && (plans.length === 0 || (curSel && curSel !== prevSel))) {
+      runCompose();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.session_id]);
+
+  const active = plans[activePlanIndex] || plans[0];
+
+  useEffect(() => {
+    if (active) {
+      setTtsText(
+        `4단계 세부 계획 조합 비교. ${active.name}. ${active.description} 총 사용 예정액은 ${formatWon(active.total_cost)}이에요.`,
+      );
+    }
+  }, [active, setTtsText]);
+
+  return (
+    <MobileShell
+      stepNum={4}
+      footer={
+        !loading &&
+        active && (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setStep("3")}
+              className="touch-btn px-4 rounded-xl border border-line bg-white text-sm font-bold text-ink"
+            >
+              후보 다시 고르기
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep("5")}
+              className="touch-btn flex-1 rounded-xl bg-pri text-white font-extrabold text-sm shadow-sm"
+            >
+              예산 조정하기 →
+            </button>
+          </div>
+        )
+      }
+    >
+      <StepHeader
+        stepCode="04"
+        stepLabel="세부 계획 조합 비교"
+        title="어울리는 조합을 비교해 보세요"
+        subtitle="예산 안에서 3가지(균형·핵심중심·가볍게 60%) 조합을 만들어 드렸어요."
+        onBack={() => setStep("3")}
+      />
+
+      {loading ? (
+        <LoadingSteps
+          title="3가지 조합을 만들고 있어요"
+          subtitle="예산 초과 여부를 자동으로 검증(budget_guard)하고 있어요."
+          steps={steps}
+        />
+      ) : errorMsg ? (
+        <div className="my-8 rounded-2xl border border-danger/30 bg-dangerBg p-5 text-center">
+          <p className="text-sm font-bold text-danger">{errorMsg}</p>
+          <button
+            type="button"
+            onClick={runCompose}
+            className="touch-btn mt-4 px-5 rounded-xl bg-pri text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> 다시 만들기
+          </button>
+        </div>
+      ) : active ? (
+        <div className="space-y-4">
+          {/* 3 Combination Tabs */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {plans.map((p, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setActivePlanIndex(idx)}
+                className={`touch-btn px-2 py-2.5 rounded-xl border text-center transition ${
+                  activePlanIndex === idx
+                    ? "bg-pri text-white border-pri shadow-sm"
+                    : "bg-white text-ink border-line hover:bg-canvas"
+                }`}
+              >
+                <div className="text-[11px] font-extrabold">조합 {idx + 1}</div>
+                <div
+                  className={`text-[10px] truncate mt-0.5 ${
+                    activePlanIndex === idx ? "text-white/90" : "text-muted"
+                  }`}
+                >
+                  {p.strategy === "balanced"
+                    ? "균형 있게"
+                    : p.strategy === "focused"
+                      ? "핵심 중심"
+                      : "가볍게 60%"}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Plan summary header */}
+          <div className="rounded-2xl bg-peach/70 border border-acc/30 p-4">
+            <h2 className="text-base font-extrabold text-pri">{active.name}</h2>
+            <p className="text-xs text-ink/80 mt-1">{active.description}</p>
+          </div>
+
+          {/* Donut Budget Chart */}
+          <DonutBudgetChart used={active.total_cost} target={targetBudget} />
+
+          {/* Items breakdown */}
+          <section className="rounded-2xl border border-line bg-white p-4">
+            <h3 className="text-xs font-extrabold text-ink mb-3">이렇게 이용해요</h3>
+            <div className="space-y-3">
+              {active.items.map((it, idx) => (
+                <div
+                  key={idx}
+                  className="pb-3 border-b border-line last:border-b-0 last:pb-0"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-extrabold text-ink">{it.title}</div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        {it.unit_price === 0
+                          ? `본인부담 0원 · ${it.count}${it.unit_label}`
+                          : `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`}
+                      </div>
+                    </div>
+                    <div className="text-sm font-extrabold text-pri shrink-0">
+                      {formatWon(it.unit_price * it.count)}
+                    </div>
+                  </div>
+                  {it.ontology_badges && it.ontology_badges.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {it.ontology_badges.map((b, bi) => (
+                        <OntologyBadge key={bi} label={b} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Expected Changes */}
+          {active.expected_changes && active.expected_changes.length > 0 && (
+            <section className="rounded-2xl bg-mint border border-trust/25 p-4">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-trust mb-2">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>이 계획으로 기대할 수 있는 변화</span>
+              </div>
+              <ul className="space-y-1.5 text-xs text-ink/90 list-disc pl-4">
+                {active.expected_changes.map((c, i) => (
+                  <li key={i}>{c}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Notice */}
+          <div className="rounded-xl bg-canvas border border-line p-3 flex items-start gap-2 text-[11px] text-muted">
+            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>비용과 개인예산 사용 가능 여부는 담당 복지관·지자체 최종 확인이 필요해요.</span>
+          </div>
+        </div>
+      ) : null}
+    </MobileShell>
+  );
+};

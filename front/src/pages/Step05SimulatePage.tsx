@@ -1,0 +1,272 @@
+import React, { useEffect, useState } from "react";
+import { AlertCircle, Minus, Plus, Sparkles } from "lucide-react";
+import { formatWon } from "../api/client";
+import { finalizePlan, modifyPlan } from "../api/planable";
+import { ConfirmModal } from "../components/common/ConfirmModal";
+import { OntologyBadge } from "../components/common/OntologyBadge";
+import { MobileShell } from "../components/layout/MobileShell";
+import { StepHeader } from "../components/layout/StepHeader";
+import { usePlanStore } from "../store/usePlanStore";
+
+export const Step05SimulatePage: React.FC = () => {
+  const {
+    session,
+    setSession,
+    setStep,
+    activePlanIndex,
+    simCounts,
+    setSimCounts,
+    setTtsText,
+    showToast,
+  } = usePlanStore();
+
+  const plan = session?.plans[activePlanIndex];
+  const targetBudget =
+    session?.budget?.target_budget || session?.budget?.total_limit || 1_000_000;
+
+  const [aiRequest, setAiRequest] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiReply, setAiReply] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState<number[]>([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [finalizing, setFinalizing] = useState(false);
+
+  // Initialize local counts if empty
+  useEffect(() => {
+    if (plan && simCounts.length !== plan.items.length) {
+      setSimCounts(plan.items.map((it) => it.count));
+    }
+  }, [plan, simCounts.length, setSimCounts]);
+
+  const counts = plan && simCounts.length === plan.items.length
+    ? simCounts
+    : (plan?.items || []).map((it) => it.count);
+
+  const totalCost = (plan?.items || []).reduce(
+    (sum, it, i) => sum + it.unit_price * (counts[i] ?? it.count),
+    0,
+  );
+  const remaining = targetBudget - totalCost;
+  const overflow = remaining < 0;
+  const usagePct = targetBudget > 0 ? Math.min(100, Math.round((totalCost / targetBudget) * 100)) : 0;
+
+  useEffect(() => {
+    setTtsText(
+      `5단계 시뮬레이션. 횟수를 직접 조정하거나 AI에게 변경을 요청해 보세요. 현재 남은 예산은 ${
+        overflow ? `${formatWon(Math.abs(remaining))} 초과` : formatWon(remaining)
+      }이에요.`,
+    );
+  }, [remaining, overflow, setTtsText]);
+
+  const adjustCount = (idx: number, delta: number) => {
+    const next = [...counts];
+    next[idx] = Math.max(0, (next[idx] || 0) + delta);
+    setSimCounts(next);
+  };
+
+  const handleAiModify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !aiRequest.trim() || aiLoading) return;
+    setAiLoading(true);
+    try {
+      const res = await modifyPlan(session.session_id, activePlanIndex, aiRequest.trim(), counts);
+      const nextCounts = res.plan.items.map((it) => it.count);
+      setSimCounts(nextCounts);
+      setAiReply(res.assistant_reply);
+      setHighlighted(res.plan.last_changed_indices || []);
+      setAiRequest("");
+      window.setTimeout(() => setHighlighted([]), 3000);
+    } catch (err: any) {
+      showToast(err?.message || "AI 수정 요청 중 오류가 생겼어요.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleConfirmFinalize = async () => {
+    if (!session || finalizing) return;
+    setFinalizing(true);
+    try {
+      const res = await finalizePlan(session.session_id, activePlanIndex, counts);
+      setSession(res.session);
+      setConfirmOpen(false);
+      setStep("6");
+    } catch (err: any) {
+      showToast(err?.message || "최종 계획 확정 중 문제가 생겼어요.");
+      setConfirmOpen(false);
+    } finally {
+      setFinalizing(false);
+    }
+  };
+
+  if (!plan) {
+    return (
+      <MobileShell stepNum={5}>
+        <p className="text-sm text-muted py-10 text-center">선택된 조합이 없어요. 4단계로 돌아가 주세요.</p>
+      </MobileShell>
+    );
+  }
+
+  return (
+    <MobileShell
+      stepNum={5}
+      footer={
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setStep("4")}
+            className="touch-btn px-4 rounded-xl border border-line bg-white text-sm font-bold text-ink"
+          >
+            이전
+          </button>
+          <button
+            type="button"
+            disabled={overflow}
+            onClick={() => setConfirmOpen(true)}
+            className="touch-btn flex-1 rounded-xl bg-pri text-white font-extrabold text-sm shadow-sm disabled:opacity-40"
+          >
+            {overflow ? "예산을 줄여야 확정할 수 있어요" : "최종 계획 확인 →"}
+          </button>
+        </div>
+      }
+    >
+      <StepHeader
+        stepCode="05"
+        stepLabel="시뮬레이션"
+        title="계획을 조정해 볼까요?"
+        subtitle={`선택한 조합 ${activePlanIndex + 1} (${plan.name})의 횟수를 마음대로 바꿔 보세요.`}
+        onBack={() => setStep("4")}
+      />
+
+      {/* Sticky Budget Status Bar */}
+      <div
+        className={`sticky top-[78px] z-20 mb-4 rounded-2xl p-3.5 border shadow-sm transition-colors ${
+          overflow ? "bg-dangerBg border-danger/40" : "bg-peach border-acc/35"
+        }`}
+      >
+        <div className="flex items-baseline justify-between text-xs mb-1.5">
+          <span className="font-bold text-ink">
+            희망 예산 {formatWon(targetBudget)} 중
+          </span>
+          <span className={`text-base font-black ${overflow ? "text-danger" : "text-trust"}`}>
+            {overflow
+              ? `${formatWon(Math.abs(remaining))} 초과`
+              : `${formatWon(remaining)} 남음`}
+          </span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-white overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all ${overflow ? "bg-danger" : "bg-acc"}`}
+            style={{ width: `${usagePct}%` }}
+          />
+        </div>
+        {overflow && (
+          <div className="mt-2 flex items-center gap-1.5 text-[11px] font-bold text-danger">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>예산을 {formatWon(Math.abs(remaining))} 넘었어요. 횟수를 줄여야 다음으로 넘어갈 수 있어요.</span>
+          </div>
+        )}
+      </div>
+
+      {/* Item Steppers */}
+      <section className="space-y-3 mb-5">
+        {plan.items.map((it, idx) => {
+          const cnt = counts[idx] ?? it.count;
+          const isHl = highlighted.includes(idx);
+          return (
+            <div
+              key={idx}
+              className={`rounded-2xl border p-4 transition-all ${
+                isHl ? "bg-mint border-trust ring-2 ring-trust/30" : "bg-white border-line"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <div>
+                  <div className="text-sm font-extrabold text-ink">{it.title}</div>
+                  <div className="text-[11px] text-muted mt-0.5">
+                    {it.unit_price === 0 ? "본인부담 0원" : `${it.unit_label}당 ${formatWon(it.unit_price)}`}
+                  </div>
+                </div>
+                <div className="text-sm font-extrabold text-pri">
+                  {formatWon(it.unit_price * cnt)}
+                </div>
+              </div>
+
+              {it.ontology_badges && it.ontology_badges.length > 0 && (
+                <div className="flex flex-wrap gap-1 mb-3">
+                  {it.ontology_badges.map((b, bi) => (
+                    <OntologyBadge key={bi} label={b} />
+                  ))}
+                </div>
+              )}
+
+              {/* Large 48px touch stepper */}
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => adjustCount(idx, -1)}
+                  aria-label={`${it.title} 횟수 줄이기`}
+                  className="w-12 h-12 rounded-xl border border-line bg-canvas hover:bg-peach grid place-items-center text-ink active:scale-95 transition"
+                >
+                  <Minus className="w-5 h-5" />
+                </button>
+                <div className="text-center">
+                  <span className="text-lg font-black text-ink">{cnt}</span>
+                  <span className="text-xs font-bold text-muted ml-1">{it.unit_label}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => adjustCount(idx, 1)}
+                  aria-label={`${it.title} 횟수 늘리기`}
+                  className="w-12 h-12 rounded-xl border border-acc/40 bg-peach hover:bg-acc hover:text-white grid place-items-center text-pri active:scale-95 transition"
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Natural Language AI Modification Box */}
+      <section className="rounded-2xl bg-canvas border border-line p-4">
+        <div className="flex items-center gap-1.5 text-xs font-extrabold text-pri mb-2">
+          <Sparkles className="w-4 h-4" />
+          <span>AI에게 변경을 요청해 보세요</span>
+        </div>
+        <form onSubmit={handleAiModify} className="flex gap-2">
+          <input
+            type="text"
+            value={aiRequest}
+            onChange={(e) => setAiRequest(e.target.value)}
+            disabled={aiLoading}
+            placeholder="예) 커피 모임을 두 번 더 하고 싶어요"
+            className="touch-btn flex-1 px-3 py-2.5 rounded-xl border border-line bg-white text-xs text-ink"
+          />
+          <button
+            type="submit"
+            disabled={aiLoading || !aiRequest.trim()}
+            className="touch-btn px-4 rounded-xl bg-ink text-white text-xs font-extrabold disabled:opacity-40"
+          >
+            {aiLoading ? "조정 중..." : "보내기"}
+          </button>
+        </form>
+        {aiReply && (
+          <p className="mt-2.5 text-xs text-trust bg-mint border border-trust/25 rounded-xl px-3 py-2 font-semibold">
+            🤖 {aiReply}
+          </p>
+        )}
+      </section>
+
+      <ConfirmModal
+        open={confirmOpen}
+        title={`조합 ${activePlanIndex + 1}로 확정하시겠습니까?`}
+        description="확정하면 온톨로지 규정 체크리스트(R4 검수·R6 사전승인·R7 사각지대)와 정책 원문 근거가 포함된 모의 이용계획서를 만들어 드려요."
+        confirmLabel="모의계획서 만들기"
+        loading={finalizing}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={handleConfirmFinalize}
+      />
+    </MobileShell>
+  );
+};

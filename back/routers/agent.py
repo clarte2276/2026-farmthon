@@ -1,0 +1,385 @@
+"""LangGraph Agent endpoints with SSE streaming (/api/v1/agent/*)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+import string
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from agent.graph import get_graph_mermaid
+from back.database import AsyncSessionLocal, get_db
+from back.models.session import ChatMessage, SharedPlan
+from back.routers.sessions import get_session_or_404, serialize_session
+from back.schemas.plan import ComposePlansRequest, FinalizePlanRequest, ModifyPlanRequest
+from back.schemas.vision import VisionChatRequest
+from back.services.agent_runner import check_rate_limit, run_agent_stage, session_to_profile_dict, sse_event
+
+router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
+
+
+def _loads(raw: str, default: Any) -> Any:
+    try:
+        return json.loads(raw) if raw else default
+    except Exception:
+        return default
+
+
+def _wants_sse(request: Request, stream: bool | None) -> bool:
+    if stream is not None:
+        return stream
+    accept = (request.headers.get("accept") or "").lower()
+    return "text/event-stream" in accept
+
+
+def _generate_share_code(length: int = 8) -> str:
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+@router.get("/graph-mermaid")
+async def graph_mermaid():
+    return {"mermaid": get_graph_mermaid()}
+
+
+@router.post("/{session_id}/vision/chat")
+async def vision_chat(
+    session_id: str,
+    payload: VisionChatRequest,
+    request: Request,
+    stream: bool | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    check_rate_limit(session_id)
+    sess = await get_session_or_404(db, session_id)
+
+    # Save user message immediately
+    user_msg = ChatMessage(
+        session_id=sess.id,
+        step="vision",
+        role="user",
+        content=payload.message.strip(),
+    )
+    db.add(user_msg)
+    await db.commit()
+    sess = await get_session_or_404(db, session_id)
+
+    out = await run_agent_stage(
+        sess,
+        stage="vision_chat",
+        chat_history=list(sess.messages),
+        extra={"user_message": payload.message.strip()},
+    )
+    reply = out.get("assistant_reply") or "이야기를 들려주셔서 고마워요!"
+    summary = out.get("vision_summary") or {}
+    turn_count = int(out.get("vision_turn_count") or summary.get("turn_count") or 1)
+    ready = bool(summary.get("ready_for_candidates", turn_count >= 3))
+
+    db.add(
+        ChatMessage(
+            session_id=sess.id,
+            step="vision",
+            role="assistant",
+            content=reply,
+            metadata_json=json.dumps({"turn_count": turn_count}, ensure_ascii=False),
+        )
+    )
+    sess.vision_summary_json = json.dumps(summary, ensure_ascii=False)
+    sess.current_step = max(sess.current_step, 2)
+    await db.commit()
+
+    response_payload = {
+        "session_id": sess.id,
+        "reply": reply,
+        "turn_count": turn_count,
+        "vision_summary": summary,
+        "ready_for_candidates": ready,
+    }
+
+    if not _wants_sse(request, stream):
+        return response_payload
+
+    async def event_gen():
+        # Stream reply smoothly in natural chunks for mobile typing UX
+        chunk_size = 6
+        for i in range(0, len(reply), chunk_size):
+            yield sse_event("token", {"token": reply[i : i + chunk_size]})
+            await asyncio.sleep(0.015)
+        yield sse_event("state", response_payload)
+        yield sse_event("done", {"ok": True})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/{session_id}/candidates/recommend")
+async def recommend_candidates(
+    session_id: str,
+    request: Request,
+    stream: bool | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    check_rate_limit(session_id)
+    sess = await get_session_or_404(db, session_id)
+
+    if not _wants_sse(request, stream):
+        out = await run_agent_stage(sess, stage="recommend_candidates", chat_history=list(sess.messages))
+        candidates = out.get("candidates") or []
+        sess.candidates_json = json.dumps(candidates, ensure_ascii=False)
+        sess.ontology_context_json = json.dumps(out.get("ontology_context") or {}, ensure_ascii=False)
+        sess.policy_citations_json = json.dumps(out.get("policy_citations") or [], ensure_ascii=False)
+        sess.current_step = max(sess.current_step, 3)
+        await db.commit()
+        return {
+            "session_id": sess.id,
+            "candidates": candidates,
+            "policy_citations": out.get("policy_citations") or [],
+            "assistant_reply": out.get("assistant_reply", ""),
+        }
+
+    async def event_gen():
+        yield sse_event("progress", {"step": 1, "label": "이야기 내용 살펴보기", "status": "active"})
+        await asyncio.sleep(0.15)
+        yield sse_event("progress", {"step": 1, "label": "이야기 내용 살펴보기", "status": "done"})
+        yield sse_event("progress", {"step": 2, "label": "온톨로지·정책 근거에서 관련 활동·기기 찾기", "status": "active"})
+
+        async with AsyncSessionLocal() as bg_db:
+            bg_sess = await get_session_or_404(bg_db, session_id)
+            out = await run_agent_stage(bg_sess, stage="recommend_candidates", chat_history=list(bg_sess.messages))
+            candidates = out.get("candidates") or []
+            citations = out.get("policy_citations") or []
+
+            yield sse_event("progress", {"step": 2, "label": "온톨로지·정책 근거에서 관련 활동·기기 찾기", "status": "done"})
+            yield sse_event("progress", {"step": 3, "label": "후보 정리하기", "status": "active"})
+            await asyncio.sleep(0.12)
+
+            bg_sess.candidates_json = json.dumps(candidates, ensure_ascii=False)
+            bg_sess.ontology_context_json = json.dumps(out.get("ontology_context") or {}, ensure_ascii=False)
+            bg_sess.policy_citations_json = json.dumps(citations, ensure_ascii=False)
+            bg_sess.current_step = max(bg_sess.current_step, 3)
+            await bg_db.commit()
+
+            yield sse_event("progress", {"step": 3, "label": "후보 정리하기", "status": "done"})
+            yield sse_event(
+                "result",
+                {
+                    "session_id": bg_sess.id,
+                    "candidates": candidates,
+                    "policy_citations": citations,
+                    "assistant_reply": out.get("assistant_reply", ""),
+                },
+            )
+            yield sse_event("done", {"ok": True})
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/{session_id}/plans/compose")
+async def compose_plans(
+    session_id: str,
+    payload: ComposePlansRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    check_rate_limit(session_id)
+    sess = await get_session_or_404(db, session_id)
+    sess.selected_candidate_ids_json = json.dumps(payload.selected_candidate_ids, ensure_ascii=False)
+
+    out = await run_agent_stage(
+        sess,
+        stage="compose_plans",
+        extra={"selected_candidate_ids": payload.selected_candidate_ids, "budget_retry_count": 0},
+    )
+    plans = out.get("plans") or []
+    sess.plans_json = json.dumps(plans, ensure_ascii=False)
+    sess.active_plan_index = 0
+    sess.warnings_json = json.dumps(out.get("warnings") or [], ensure_ascii=False)
+    sess.current_step = max(sess.current_step, 4)
+    await db.commit()
+
+    return {
+        "session_id": sess.id,
+        "plans": plans,
+        "active_plan_index": 0,
+        "budget_valid": bool(out.get("budget_valid", True)),
+        "budget_overflow_amount": int(out.get("budget_overflow_amount") or 0),
+        "assistant_reply": out.get("assistant_reply", ""),
+    }
+
+
+@router.post("/{session_id}/plans/modify")
+async def modify_plan(
+    session_id: str,
+    payload: ModifyPlanRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    check_rate_limit(session_id)
+    sess = await get_session_or_404(db, session_id)
+
+    plans = _loads(sess.plans_json, [])
+    if not plans or payload.active_plan_index >= len(plans):
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "PLAN_NOT_FOUND", "message": "먼저 Step 04에서 계획 조합을 생성해 주세요."},
+        )
+
+    db.add(
+        ChatMessage(
+            session_id=sess.id,
+            step="simulation",
+            role="user",
+            content=payload.request.strip(),
+        )
+    )
+
+    out = await run_agent_stage(
+        sess,
+        stage="modify_plan",
+        extra={
+            "active_plan_index": payload.active_plan_index,
+            "modification_request": payload.request.strip(),
+            "current_counts": payload.current_counts,
+        },
+    )
+    updated_plans = out.get("plans") or plans
+    reply = out.get("assistant_reply", "요청을 반영해 횟수를 조정했어요.")
+
+    db.add(
+        ChatMessage(
+            session_id=sess.id,
+            step="simulation",
+            role="assistant",
+            content=reply,
+        )
+    )
+    sess.plans_json = json.dumps(updated_plans, ensure_ascii=False)
+    sess.active_plan_index = payload.active_plan_index
+    sess.warnings_json = json.dumps(out.get("warnings") or [], ensure_ascii=False)
+    sess.current_step = max(sess.current_step, 5)
+    await db.commit()
+
+    active = updated_plans[payload.active_plan_index]
+    return {
+        "session_id": sess.id,
+        "active_plan_index": payload.active_plan_index,
+        "plan": active,
+        "plans": updated_plans,
+        "budget_valid": bool(out.get("budget_valid", True)),
+        "budget_overflow_amount": int(out.get("budget_overflow_amount") or 0),
+        "warnings": out.get("warnings") or [],
+        "assistant_reply": reply,
+    }
+
+
+@router.post("/{session_id}/plans/finalize")
+async def finalize_plan(
+    session_id: str,
+    payload: FinalizePlanRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    check_rate_limit(session_id)
+    sess = await get_session_or_404(db, session_id)
+
+    plans = _loads(sess.plans_json, [])
+    if not plans or payload.active_plan_index >= len(plans):
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "PLAN_NOT_FOUND", "message": "확정할 계획 조합을 찾지 못했습니다."},
+        )
+
+    active = plans[payload.active_plan_index]
+    items = active.get("items") or []
+    if payload.final_counts is not None:
+        if len(payload.final_counts) != len(items):
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "COUNT_MISMATCH", "message": "항목 횟수 개수가 일치하지 않습니다."},
+            )
+        for i, cnt in enumerate(payload.final_counts):
+            items[i]["count"] = max(0, int(cnt))
+
+    budget = _loads(sess.budget_json, {})
+    target_budget = int(budget.get("target_budget") or budget.get("total_limit") or 0)
+    total_cost = sum(int(it.get("unit_price", 0)) * int(it.get("count", 0)) for it in items)
+    remaining = target_budget - total_cost
+
+    if target_budget > 0 and remaining < 0:
+        overflow = abs(remaining)
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error_code": "BUDGET_EXCEEDED",
+                "message": f"예산을 {overflow:,}원 초과했습니다. 횟수를 줄인 뒤 다시 확정해 주세요.",
+                "detail": {
+                    "target_budget": target_budget,
+                    "total_cost": total_cost,
+                    "overflow_amount": overflow,
+                },
+            },
+        )
+
+    active["total_cost"] = total_cost
+    active["remaining_budget"] = remaining
+    active["usage_pct"] = round((total_cost / target_budget) * 100, 1) if target_budget > 0 else 0.0
+    plans[payload.active_plan_index] = active
+    sess.plans_json = json.dumps(plans, ensure_ascii=False)
+    sess.active_plan_index = payload.active_plan_index
+
+    # Run LangGraph policy_grounder node
+    out = await run_agent_stage(
+        sess,
+        stage="finalize_plan",
+        extra={"active_plan_index": payload.active_plan_index},
+    )
+    checklist = out.get("policy_checklist") or []
+    citations = out.get("policy_citations") or []
+
+    share_code = sess.share_code or _generate_share_code(8)
+    sess.share_code = share_code
+    sess.policy_checklist_json = json.dumps(checklist, ensure_ascii=False)
+    sess.policy_citations_json = json.dumps(citations, ensure_ascii=False)
+    sess.current_step = 6
+    sess.status = "confirmed"
+
+    snapshot: Dict[str, Any] = {
+        "session_id": sess.id,
+        "share_code": share_code,
+        "profile": session_to_profile_dict(sess),
+        "budget": budget,
+        "ontology_context": _loads(sess.ontology_context_json, {}),
+        "plan": active,
+        "policy_citations": citations,
+    }
+    shared = await db.get(SharedPlan, share_code)
+    if shared is None:
+        db.add(
+            SharedPlan(
+                share_code=share_code,
+                session_id=sess.id,
+                plan_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
+                policy_checklist_json=json.dumps(checklist, ensure_ascii=False),
+            )
+        )
+    else:
+        shared.plan_snapshot_json = json.dumps(snapshot, ensure_ascii=False)
+        shared.policy_checklist_json = json.dumps(checklist, ensure_ascii=False)
+
+    await db.commit()
+    sess = await get_session_or_404(db, session_id)
+    return {
+        "session": serialize_session(sess).model_dump(),
+        "share_code": share_code,
+        "policy_checklist": checklist,
+        "policy_citations": citations,
+    }

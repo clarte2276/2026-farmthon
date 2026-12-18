@@ -1,0 +1,203 @@
+"""Session lifecycle & Step 01 Profile/Budget endpoints (/api/v1/sessions/*)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from agent.ontology_store import get_ontology_store, normalize_disability_code
+from back.database import get_db
+from back.models.session import ChatMessage, PlanSession
+from back.schemas.profile import BudgetUpdateRequest, ProfileUpdateRequest, SessionStateResponse
+from back.services.agent_runner import run_agent_stage, session_to_profile_dict
+from back.services.voucher_calc import calculate_budget_from_request, compute_age, get_eligible_vouchers
+
+router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
+
+INITIAL_VISION_GREETING = (
+    "안녕하세요! 앞으로 어떤 일을 해 보고 싶으세요? 마음속에 그리는 모습이 있다면 편하게 들려주세요."
+)
+
+
+def _loads(raw: str, default: Any) -> Any:
+    try:
+        return json.loads(raw) if raw else default
+    except Exception:
+        return default
+
+
+def serialize_session(sess: PlanSession) -> SessionStateResponse:
+    profile = session_to_profile_dict(sess)
+    all_codes = [c for c in [sess.primary_disability, *_loads(sess.secondary_disabilities_json, [])] if c]
+    budget = _loads(sess.budget_json, {})
+    if "eligibility" not in budget:
+        budget["eligibility"] = get_eligible_vouchers(sess.age, all_codes)
+
+    msgs = [
+        {
+            "id": m.id,
+            "step": m.step,
+            "role": m.role,
+            "content": m.content,
+            "metadata": _loads(m.metadata_json, {}),
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+        }
+        for m in (sess.messages or [])
+    ]
+    return SessionStateResponse(
+        session_id=sess.id,
+        status=sess.status,
+        current_step=sess.current_step,
+        profile=profile,
+        budget=budget,
+        ontology_context=_loads(sess.ontology_context_json, {}),
+        warnings=_loads(sess.warnings_json, []),
+        vision_summary=_loads(sess.vision_summary_json, {}),
+        chat_messages=msgs,
+        candidates=_loads(sess.candidates_json, []),
+        selected_candidate_ids=_loads(sess.selected_candidate_ids_json, []),
+        plans=_loads(sess.plans_json, []),
+        active_plan_index=sess.active_plan_index,
+        policy_checklist=_loads(sess.policy_checklist_json, []),
+        policy_citations=_loads(sess.policy_citations_json, []),
+        share_code=sess.share_code,
+    )
+
+
+async def get_session_or_404(db: AsyncSession, session_id: str) -> PlanSession:
+    stmt = (
+        select(PlanSession)
+        .options(selectinload(PlanSession.messages))
+        .where(PlanSession.id == session_id)
+    )
+    res = await db.execute(stmt)
+    sess = res.scalar_one_or_none()
+    if not sess:
+        raise HTTPException(
+            status_code=404,
+            detail={"error_code": "SESSION_NOT_FOUND", "message": "세션을 찾을 수 없습니다."},
+        )
+    return sess
+
+
+@router.post("", response_model=SessionStateResponse, status_code=201)
+async def create_session(db: AsyncSession = Depends(get_db)):
+    sess = PlanSession(current_step=1, status="draft")
+    db.add(sess)
+    await db.flush()
+    # Seed initial Easy-Read vision greeting
+    db.add(
+        ChatMessage(
+            session_id=sess.id,
+            step="vision",
+            role="assistant",
+            content=INITIAL_VISION_GREETING,
+        )
+    )
+    await db.commit()
+    sess = await get_session_or_404(db, sess.id)
+    return serialize_session(sess)
+
+
+@router.get("/{session_id}", response_model=SessionStateResponse)
+async def get_session(session_id: str, db: AsyncSession = Depends(get_db)):
+    sess = await get_session_or_404(db, session_id)
+    return serialize_session(sess)
+
+
+@router.put("/{session_id}/profile", response_model=SessionStateResponse)
+async def update_profile(
+    session_id: str,
+    payload: ProfileUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    sess = await get_session_or_404(db, session_id)
+    store = get_ontology_store()
+
+    # Resolve sido/sigungu from sigungu_code if provided
+    sido = payload.sido
+    sigungu = payload.sigungu
+    sigungu_code = payload.sigungu_code
+    if sigungu_code and sigungu_code in store.regions:
+        reg = store.regions[sigungu_code]
+        sido = reg["sido"]
+        sigungu = reg["sigungu"]
+    elif sigungu:
+        for r in store.regions.values():
+            if r["sigungu"] == sigungu and (not sido or r["sido"] == sido):
+                sigungu_code = r["sigungu_code"]
+                sido = r["sido"]
+                break
+
+    primary_code = normalize_disability_code(payload.primary_disability) if payload.primary_disability else ""
+    secondary_codes = [normalize_disability_code(d) for d in payload.secondary_disabilities if d]
+    age = compute_age(payload.birth_date)
+
+    sess.writer_role = payload.writer_role
+    sess.birth_date = payload.birth_date
+    sess.age = age
+    sess.sido = sido
+    sess.sigungu = sigungu
+    sess.sigungu_code = sigungu_code
+    sess.welfare_center = payload.welfare_center
+    sess.primary_disability = primary_code
+    sess.secondary_disabilities_json = json.dumps(secondary_codes, ensure_ascii=False)
+    sess.severity = payload.severity
+    sess.income_bracket = payload.income_bracket
+    sess.current_step = max(sess.current_step, 1)
+
+    # Run LangGraph validate_profile node (R1/R2/R3/R7/R8)
+    agent_out = await run_agent_stage(sess, stage="validate_profile")
+    sess.ontology_context_json = json.dumps(agent_out.get("ontology_context") or {}, ensure_ascii=False)
+    sess.warnings_json = json.dumps(agent_out.get("warnings") or [], ensure_ascii=False)
+
+    # Refresh voucher eligibility metadata inside budget_json
+    budget = _loads(sess.budget_json, {})
+    budget["eligibility"] = get_eligible_vouchers(age, [primary_code, *secondary_codes])
+    sess.budget_json = json.dumps(budget, ensure_ascii=False)
+
+    await db.commit()
+    sess = await get_session_or_404(db, session_id)
+    return serialize_session(sess)
+
+
+@router.put("/{session_id}/budget", response_model=SessionStateResponse)
+async def update_budget(
+    session_id: str,
+    payload: BudgetUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    sess = await get_session_or_404(db, session_id)
+    all_codes = [c for c in [sess.primary_disability, *_loads(sess.secondary_disabilities_json, [])] if c]
+
+    calc = calculate_budget_from_request(
+        vouchers=[v.model_dump() for v in payload.vouchers],
+        conversion_ratio=payload.conversion_ratio,
+        months=payload.months,
+        target_budget=payload.target_budget,
+        target_pct=payload.target_pct,
+        age=sess.age,
+        disability_codes=all_codes,
+    )
+
+    budget_warnings = calc.pop("warnings", [])
+    sess.budget_json = json.dumps(calc, ensure_ascii=False)
+    sess.current_step = max(sess.current_step, 2)
+
+    # Re-run validate_profile so R8 & voucher warnings stay synchronized in ontology_context
+    agent_out = await run_agent_stage(sess, stage="validate_profile")
+    merged_warnings: Dict[str, Dict[str, Any]] = {}
+    for w in [*(agent_out.get("warnings") or []), *budget_warnings]:
+        merged_warnings[w.get("code", w.get("title", ""))] = w
+
+    sess.ontology_context_json = json.dumps(agent_out.get("ontology_context") or {}, ensure_ascii=False)
+    sess.warnings_json = json.dumps(list(merged_warnings.values()), ensure_ascii=False)
+
+    await db.commit()
+    sess = await get_session_or_404(db, session_id)
+    return serialize_session(sess)

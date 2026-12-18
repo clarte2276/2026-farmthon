@@ -1,1 +1,11 @@
 .DS_Store
+.env
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+back/planable.db
+back/*.db
+front/node_modules/
+front/dist/

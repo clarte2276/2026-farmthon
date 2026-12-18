@@ -1,0 +1,115 @@
+"""OpenRouter LLM factory and LangSmith observability configuration."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from dotenv import load_dotenv
+from langchain_openai import ChatOpenAI
+from openai import OpenAI
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT_DIR / ".env")
+
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
+
+_PLACEHOLDER_PREFIXES = (
+    "sk-or-v1-your-",
+    "your-",
+    "changeme",
+)
+
+
+def resolve_project_path(env_key: str, default_rel: str) -> Path:
+    raw = os.getenv(env_key, default_rel)
+    p = Path(raw)
+    return p if p.is_absolute() else (ROOT_DIR / p).resolve()
+
+
+def has_valid_openrouter_key() -> bool:
+    key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+    if not key:
+        return False
+    return not any(key.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES)
+
+
+def get_openrouter_api_key() -> str:
+    key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+    if not key or any(key.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES):
+        raise RuntimeError(
+            "OPENROUTER_API_KEY가 설정되지 않았습니다. 프로젝트 루트의 .env 파일에 실제 OpenRouter API 키를 입력해 주세요."
+        )
+    return key
+
+
+def get_openrouter_model(reasoning: bool = False) -> str:
+    default_model = os.getenv("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL)
+    if reasoning:
+        return os.getenv("OPENROUTER_REASONING_MODEL") or default_model
+    return default_model
+
+
+def get_openrouter_llm(
+    model: Optional[str] = None,
+    temperature: float = 0.2,
+    streaming: bool = True,
+    reasoning: bool = False,
+) -> ChatOpenAI:
+    """Create a LangChain ChatOpenAI client routed through OpenRouter."""
+    api_key = get_openrouter_api_key()
+    base_url = os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
+    model_id = model or get_openrouter_model(reasoning=reasoning)
+
+    return ChatOpenAI(
+        model=model_id,
+        api_key=api_key,
+        base_url=base_url,
+        temperature=temperature,
+        streaming=streaming,
+        default_headers={
+            "HTTP-Referer": os.getenv("OPENROUTER_SITE_URL", "http://localhost:5173"),
+            "X-Title": os.getenv("OPENROUTER_APP_NAME", "Planable-2026-Farmthon"),
+        },
+    )
+
+
+def get_openrouter_openai_client() -> OpenAI:
+    """Standalone OpenAI-compatible client pointed at OpenRouter (for direct tests)."""
+    return OpenAI(
+        api_key=get_openrouter_api_key(),
+        base_url=os.getenv("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL),
+        default_headers={
+            "HTTP-Referer": os.getenv("OPENROUTER_SITE_URL", "http://localhost:5173"),
+            "X-Title": os.getenv("OPENROUTER_APP_NAME", "Planable-2026-Farmthon"),
+        },
+    )
+
+
+def is_langsmith_enabled() -> bool:
+    tracing = (os.getenv("LANGSMITH_TRACING") or os.getenv("LANGCHAIN_TRACING_V2") or "").lower()
+    api_key = (os.getenv("LANGSMITH_API_KEY") or os.getenv("LANGCHAIN_API_KEY") or "").strip()
+    return tracing == "true" and bool(api_key) and "your-langsmith" not in api_key
+
+
+def build_runnable_config(
+    session_id: str,
+    intent_stage: str,
+    sigungu_code: Optional[str] = None,
+    disability_code: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build LangGraph RunnableConfig with LangSmith thread_id, run_name, tags, and metadata."""
+    return {
+        "configurable": {"thread_id": session_id},
+        "run_name": f"planable_{intent_stage}",
+        "tags": ["planable", intent_stage, disability_code or "unknown"],
+        "metadata": {
+            "session_id": session_id,
+            "sigungu_code": sigungu_code,
+            "disability_code": disability_code,
+            "model": get_openrouter_model(),
+            "langsmith_enabled": is_langsmith_enabled(),
+        },
+    }
