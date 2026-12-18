@@ -27,6 +27,32 @@ EXPERIENCE = re.compile(r"처음|초보|안\s*(?:쳐|해)\s*봤|(?:쳐|해)\s*(?
 COMPANY = re.compile(r"혼자|친구|함께|같이|모임")
 
 
+def _dialogue_history(messages: list[Any], current_user_text: str) -> list[HumanMessage | AIMessage]:
+    """Convert recent vision messages into LangChain HumanMessage/AIMessage turns for the LLM."""
+    turns: list[HumanMessage | AIMessage] = []
+    for m in messages[-12:]:
+        if isinstance(m, HumanMessage):
+            content = str(m.content or "").strip()
+            if content:
+                turns.append(HumanMessage(content=content))
+        elif isinstance(m, AIMessage):
+            content = str(m.content or "").strip()
+            if content:
+                turns.append(AIMessage(content=content))
+        elif isinstance(m, dict):
+            content = str(m.get("content") or "").strip()
+            if not content:
+                continue
+            role = m.get("role")
+            if role == "user":
+                turns.append(HumanMessage(content=content))
+            elif role == "assistant":
+                turns.append(AIMessage(content=content))
+    if turns and isinstance(turns[-1], HumanMessage) and turns[-1].content == current_user_text:
+        turns.pop()
+    return turns[-10:]
+
+
 def _user_history(messages: list[Any]) -> list[str]:
     return [str(m.content if isinstance(m, HumanMessage) else m.get("content", ""))
             for m in messages if isinstance(m, HumanMessage) or (isinstance(m, dict) and m.get("role") == "user")]
@@ -72,51 +98,79 @@ def _practical_reply(user_text: str, history: list[str]) -> str | None:
         if not COMPANY.search(facts):
             return "혼자 연습하고 싶으세요, 아니면 같이 칠 사람을 찾아볼까요?"
         return "처음에는 가까운 체육관에서 가볍게 한 번 쳐 보고, 잘 맞으면 꾸준히 참여해 봐요."
-    if "자격증" in user_text and not re.search(r"바리스타|정보처리|운전|요리|제과|제빵|컴퓨터|요양보호|기사|기능사|급\b", user_text):
+    if "자격증" in user_text and not re.search(
+        r"바리스타|정보처리|운전|요리|제과|제빵|컴퓨터|요양보호|기사|기능사|급\b|it|코딩|개발|프로그래밍|데이터|네트워크|보안",
+        user_text,
+        re.IGNORECASE,
+    ) and not any("자격증" in h for h in history):
         return "자격증을 준비하고 싶으시군요. 어떤 자격증을 따고 싶으세요?"
     return None
 
 
 def _grounded_reply(reply: str, evidence: str) -> bool:
     # Do not turn the assistant's own previous suggestions into facts or reuse stock questions.
-    unmentioned = any(topic in reply and topic not in evidence for topic in ("바리스타", "카페", "커피", "배드민턴"))
+    evidence_lower = evidence.casefold()
+    reply_lower = reply.casefold()
+    unmentioned = any(topic in reply_lower and topic not in evidence_lower for topic in ("바리스타", "카페", "커피", "배드민턴"))
     return bool(reply and not unmentioned and not re.search(r"어떤\s*하루|하루를\s*보내|(?:상상|꿈꾸는).{0,12}하루", reply))
 
 
+def _is_grounded_item(value: str, evidence_lower: str) -> bool:
+    clean = value.strip()
+    if not 1 < len(clean) <= 80:
+        return False
+    low = clean.casefold()
+    if any(topic in low and topic not in evidence_lower for topic in ("바리스타", "카페", "커피", "배드민턴")):
+        return False
+    if low in evidence_lower:
+        return True
+    tokens = re.findall(r"[A-Za-z0-9가-힣]{2,}", low)
+    return any(tok in evidence_lower for tok in tokens)
+
+
 def vision_interviewer_node(state: PlanableAgentState) -> dict[str, Any]:
-    history = _user_history(list(state.get("messages") or []))
+    raw_messages = list(state.get("messages") or [])
+    history = _user_history(raw_messages)
     user_text = (state.get("user_message") or (history[-1] if history else "")).strip()
     if history and history[-1] == user_text:
         history = history[:-1]
     turn = int(state.get("vision_turn_count") or 0) + 1
     prior_summary = state.get("vision_summary") or {}
     evidence = "\n".join([*history[-12:], user_text])
+    evidence_lower = evidence.casefold()
     keywords = list(dict.fromkeys(kw for text in [user_text, *reversed(history[-12:])] for kw in KEYWORDS if kw in text))
-    goals = [g for g in (prior_summary.get("goals") or []) if isinstance(g, str) and g in evidence]
-    needs = [n for n in (prior_summary.get("needs") or []) if isinstance(n, str) and n in evidence]
+    goals = [g for g in (prior_summary.get("goals") or []) if isinstance(g, str) and _is_grounded_item(g, evidence_lower)]
+    needs = [n for n in (prior_summary.get("needs") or []) if isinstance(n, str) and _is_grounded_item(n, evidence_lower)]
     ready = turn >= 3
     source = "local_rules"
-    reply = _practical_reply(user_text, history)
+    reply: str | None = None
 
-    # Common follow-ups are answered consistently even if the model is unavailable.
-    # For other turns the model sees only user text, not previous assistant guesses.
-    if not reply and has_valid_openrouter_key():
+    # Always run the conversational LLM agent first when OpenRouter is configured.
+    if has_valid_openrouter_key():
         try:
-            llm = get_openrouter_llm(temperature=0.25, streaming=False, max_output_tokens=768).with_structured_output(VisionTurnOutput)
-            messages = [SystemMessage(content=VISION_INTERVIEWER_SYSTEM_PROMPT)]
-            if history:
-                messages.append(HumanMessage(content="이전에 제가 말한 내용:\n" + "\n".join(history[-8:])))
-            messages.append(HumanMessage(content=user_text))
+            llm = get_openrouter_llm(temperature=0.3, streaming=False, max_output_tokens=768).with_structured_output(VisionTurnOutput)
+            dialogue = _dialogue_history(raw_messages, user_text)
+            messages: list[Any] = [SystemMessage(content=VISION_INTERVIEWER_SYSTEM_PROMPT), *dialogue, HumanMessage(content=user_text)]
             out = llm.invoke(messages)
             candidate = " ".join(plain_text(out.reply if out else "").split())
             if _grounded_reply(candidate, evidence):
                 reply, source = candidate, "openrouter"
-                for target, values in ((keywords, out.keywords), (goals, out.goals), (needs, out.needs)):
-                    target.extend(v for v in values if 1 < len(v) <= 80 and v in evidence and v not in target)
+                for v in (out.keywords or []):
+                    v_clean = v.strip()
+                    if 1 < len(v_clean) <= 40 and v_clean.casefold() in evidence_lower and v_clean not in keywords:
+                        keywords.append(v_clean)
+                for target, values in ((goals, out.goals or []), (needs, out.needs or [])):
+                    for v in values:
+                        v_clean = " ".join(plain_text(v).split())
+                        if _is_grounded_item(v_clean, evidence_lower) and v_clean not in target:
+                            target.append(v_clean)
                 ready = ready or bool(out.ready_for_candidates)
         except Exception as exc:
             logger.warning("OpenRouter vision reply unavailable (%s)", type(exc).__name__)
 
+    # Offline / fallback rules when LLM is unavailable or rejected by grounding guard.
+    if not reply:
+        reply = _practical_reply(user_text, history)
     if not reply:
         topic = _last_topic([*history, user_text])
         if topic and (EXPERIENCE.search(user_text) or COMPANY.search(user_text)):
@@ -125,7 +179,7 @@ def vision_interviewer_node(state: PlanableAgentState) -> dict[str, Any]:
             reply = f"{topic}에 관심이 있으시군요. 처음 배우는 곳을 찾아볼까요, 아니면 이미 해 본 일을 이어가고 싶으세요?"
         else:
             reply = "말씀해 주신 일을 해 보려면 어떤 도움이 있으면 좋을까요? 배울 곳이나 같이 할 사람부터 살펴봐도 좋아요."
-    if user_text and not OPEN_QUESTION.search(user_text) and _last_topic([user_text]):
+    if user_text and not OPEN_QUESTION.search(user_text) and (_last_topic([user_text]) or keywords):
         short_goal = user_text[:80]
         if short_goal not in goals:
             goals.append(short_goal)
