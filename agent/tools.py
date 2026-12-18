@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 from typing import Any, Dict, List
 
@@ -78,7 +77,9 @@ def search_assistive_devices(
     """장애유형과 소득계층 기준으로 맞춤 보조기기와 R4(검수필수)·R5(저소득 0원)·R6(고가 사전승인) 경고를 조회합니다."""
     store = get_ontology_store()
     code = normalize_disability_code(disability_query)
-    items = [d for d in store.devices if code in d["eligible_disability_codes"]]
+    # D99(발달장애) encompasses intellectual(D13) & autism(D14) in statutory taxonomy
+    target_codes = {"D99", "D13", "D14"} if code == "D99" else {code}
+    items = [d for d in store.devices if any(c in d["eligible_disability_codes"] for c in target_codes)]
 
     if only_inspection_required:
         items = [d for d in items if d["inferred_inspection_required"]]
@@ -116,13 +117,19 @@ def search_welfare_services(disability_query: str, domain: str = "", limit: int 
     """장애유형 및 복지 분야 기준으로 장애인 복지서비스를 검색합니다."""
     store = get_ontology_store()
     code = normalize_disability_code(disability_query)
+    target_codes = {"D99", "D13", "D14"} if code == "D99" else {code}
     matched = [
         s
         for s in store.services
-        if (code in s["disability_codes"] or "D00" in s["disability_codes"])
+        if (any(c in s["disability_codes"] for c in target_codes) or "D00" in s["disability_codes"])
         and (not domain or domain.lower() in s["domain"].lower())
     ]
-    matched.sort(key=lambda x: (0 if code in x["disability_codes"] else 1, 0 if x["is_disability_related"] else 1))
+    matched.sort(
+        key=lambda x: (
+            0 if code in x["disability_codes"] else (1 if any(c in x["disability_codes"] for c in target_codes) else 2),
+            0 if x["is_disability_related"] else 1,
+        )
+    )
     return {
         "disability_code": code,
         "total_matched": len(matched),
@@ -169,19 +176,24 @@ def search_policy_chunks(query: str, disability_query: str = "", top_k: int = 5)
     }
 
 
+def get_target_budget(budget: Dict[str, Any]) -> int:
+    target = budget.get("target_budget")
+    return int(target if target is not None else budget.get("total_limit") or 0)
+
+
 def calculate_personal_budget(
     monthly_voucher_total: int,
     conversion_ratio: int = 20,
     months: int = 6,
-    target_budget: int = 0,
+    target_budget: int | None = None,
     item_costs: List[Dict[str, int]] | None = None,
 ) -> Dict[str, Any]:
     """월 바우처 합계·전환비율(10~20%)·개월 수로 개인예산 한도와 항목 총액 초과 여부를 검증합니다."""
     ratio = max(10, min(20, int(conversion_ratio)))
     months = max(1, int(months))
-    monthly_limit = math.floor(monthly_voucher_total * (ratio / 100.0))
+    monthly_limit = monthly_voucher_total * ratio // 100
     total_limit = monthly_limit * months
-    effective_target = target_budget if target_budget > 0 else total_limit
+    effective_target = total_limit if target_budget is None else max(0, min(target_budget, total_limit))
 
     used_total = 0
     if item_costs:

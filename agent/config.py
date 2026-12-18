@@ -18,6 +18,7 @@ DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
 
 _PLACEHOLDER_PREFIXES = (
     "sk-or-v1-your-",
+    "lsv2_pt_your-",
     "your-",
     "changeme",
 )
@@ -29,16 +30,20 @@ def resolve_project_path(env_key: str, default_rel: str) -> Path:
     return p if p.is_absolute() else (ROOT_DIR / p).resolve()
 
 
+def _is_placeholder(value: str) -> bool:
+    v = value.strip()
+    if not v:
+        return True
+    return any(v.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES) or "your-langsmith" in v
+
+
 def has_valid_openrouter_key() -> bool:
-    key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-    if not key:
-        return False
-    return not any(key.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES)
+    return not _is_placeholder(os.getenv("OPENROUTER_API_KEY") or "")
 
 
 def get_openrouter_api_key() -> str:
     key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-    if not key or any(key.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES):
+    if _is_placeholder(key):
         raise RuntimeError(
             "OPENROUTER_API_KEY가 설정되지 않았습니다. 프로젝트 루트의 .env 파일에 실제 OpenRouter API 키를 입력해 주세요."
         )
@@ -88,10 +93,32 @@ def get_openrouter_openai_client() -> OpenAI:
     )
 
 
+def get_langsmith_project() -> str:
+    return (
+        os.getenv("LANGSMITH_PROJECT")
+        or os.getenv("LANGCHAIN_PROJECT")
+        or "2026-farmthon-planable"
+    )
+
+
 def is_langsmith_enabled() -> bool:
     tracing = (os.getenv("LANGSMITH_TRACING") or os.getenv("LANGCHAIN_TRACING_V2") or "").lower()
     api_key = (os.getenv("LANGSMITH_API_KEY") or os.getenv("LANGCHAIN_API_KEY") or "").strip()
-    return tracing == "true" and bool(api_key) and "your-langsmith" not in api_key
+    return tracing == "true" and not _is_placeholder(api_key)
+
+
+def _configure_langsmith_env() -> None:
+    """Disable SDK tracing when key is missing/placeholder to avoid 403 errors & shutdown hangs."""
+    if not is_langsmith_enabled():
+        os.environ["LANGSMITH_TRACING"] = "false"
+        os.environ["LANGCHAIN_TRACING_V2"] = "false"
+    else:
+        project = get_langsmith_project()
+        os.environ.setdefault("LANGSMITH_PROJECT", project)
+        os.environ.setdefault("LANGCHAIN_PROJECT", project)
+
+
+_configure_langsmith_env()
 
 
 def build_runnable_config(
@@ -109,7 +136,8 @@ def build_runnable_config(
             "session_id": session_id,
             "sigungu_code": sigungu_code,
             "disability_code": disability_code,
-            "model": get_openrouter_model(),
+            "model": get_openrouter_model(reasoning=(intent_stage == "compose_plans")),
+            "langsmith_project": get_langsmith_project(),
             "langsmith_enabled": is_langsmith_enabled(),
         },
     }

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 
 interface ConfirmModalProps {
   open: boolean;
@@ -19,19 +19,28 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onCancel,
   onConfirm,
 }) => {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
+
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
-      onClick={onCancel}
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="confirm-modal-title"
+      aria-describedby="confirm-modal-description"
+      className="w-[calc(100%_-_2rem)] max-w-[380px] rounded-2xl shadow-2xl backdrop:bg-black/45"
+      onCancel={(e) => { e.preventDefault(); if (!loading) onCancel(); }}
+      onClick={(e) => { if (e.target === e.currentTarget && !loading) onCancel(); }}
     >
-      <div
-        className="w-full max-w-[380px] bg-white rounded-2xl p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-base font-extrabold text-ink">{title}</h2>
-        <p className="text-xs text-muted mt-2 leading-relaxed">{description}</p>
+      <div className="bg-white p-5">
+        <h2 id="confirm-modal-title" className="text-base font-extrabold text-ink">{title}</h2>
+        <p id="confirm-modal-description" className="text-xs text-muted mt-2 leading-relaxed">{description}</p>
         <div className="flex gap-2 mt-5">
           <button
             type="button"
@@ -51,6 +60,6 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };

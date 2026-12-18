@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Volume2, VolumeX, Type } from "lucide-react";
 import { usePlanStore, type WizardStep } from "../../store/usePlanStore";
 import { useSpeechTTS } from "../../hooks/useSpeechTTS";
@@ -27,16 +27,33 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   hideProgress = false,
 }) => {
   const { step, bigFont, toggleBigFont, ttsText, toast, clearToast } = usePlanStore();
-  const { speaking, toggle } = useSpeechTTS();
+  const { speaking, toggle, stop } = useSpeechTTS();
   const current = stepNum ?? STEP_INDEX[step];
+  const headerRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const syncHeight = () => header.parentElement?.style.setProperty(
+      "--header-height", `${Math.ceil(header.getBoundingClientRect().height)}px`,
+    );
+    syncHeight();
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    stop();
+  }, [step, stop]);
 
   return (
     <div className="mobile-shell relative">
       {/* Top sticky accessibility header */}
-      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-line px-4 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-extrabold text-[1rem] tracking-tight text-ink">
-            <span className="inline-grid place-items-center w-6 h-6 rounded-md bg-acc text-white text-xs font-black">
+      <header ref={headerRef} className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-line px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-extrabold text-[1rem] tracking-tight text-ink whitespace-nowrap">
+            <span className="inline-grid place-items-center w-6 h-6 rounded-md bg-acc text-white text-xs font-black shrink-0">
               P
             </span>
             <span>플랜에이블</span>
@@ -47,13 +64,15 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               type="button"
               onClick={() => toggle(ttsText || "플랜에이블 개인예산 모의계획 서비스입니다.")}
               aria-pressed={speaking}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap transition ${
+                bigFont ? "min-h-[48px] px-3" : ""
+              } ${
                 speaking
                   ? "bg-pri text-white border-pri"
                   : "bg-peach text-pri border-acc/40 hover:border-acc"
               }`}
             >
-              {speaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {speaking ? <VolumeX className="w-3.5 h-3.5 shrink-0" /> : <Volume2 className="w-3.5 h-3.5 shrink-0" />}
               <span>{speaking ? "멈추기" : "읽어주기"}</span>
             </button>
 
@@ -61,13 +80,15 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               type="button"
               onClick={toggleBigFont}
               aria-pressed={bigFont}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold border transition ${
+              className={`inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap transition ${
+                bigFont ? "min-h-[48px] px-3" : ""
+              } ${
                 bigFont
                   ? "bg-ink text-white border-ink"
                   : "bg-canvas text-ink border-line hover:border-ink/40"
               }`}
             >
-              <Type className="w-3.5 h-3.5" />
+              <Type className="w-3.5 h-3.5 shrink-0" />
               <span>큰 글씨</span>
             </button>
           </div>

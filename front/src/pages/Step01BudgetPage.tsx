@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Check } from "lucide-react";
 import { formatWon } from "../api/client";
 import { fetchVouchersMeta } from "../api/meta";
-import { saveBudget } from "../api/planable";
+import { saveBudget, type SessionState } from "../api/planable";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { usePlanStore } from "../store/usePlanStore";
@@ -16,6 +16,8 @@ interface VoucherDraft {
   manual_amount: string;
 }
 
+const EMPTY_ELIGIBILITY: NonNullable<SessionState["budget"]["eligibility"]> = {};
+
 const DEFAULT_VOUCHERS: VoucherDraft[] = [
   { id: "activity", selected: true, option: "10", mode: "ref", manual_amount: "" },
   { id: "day", selected: false, option: "기본형", mode: "ref", manual_amount: "" },
@@ -27,16 +29,24 @@ export const Step01BudgetPage: React.FC = () => {
   const { session, setSession, setStep, setTtsText, showToast } = usePlanStore();
   const vMeta = useQuery({ queryKey: ["meta-vouchers"], queryFn: fetchVouchersMeta });
 
+  const eligibility = session?.budget?.eligibility ?? EMPTY_ELIGIBILITY;
+
   const [vouchers, setVouchers] = useState<VoucherDraft[]>(() => {
     const saved = session?.budget?.vouchers || [];
-    if (saved.length === 0) return DEFAULT_VOUCHERS;
+    if (session?.budget?.total_limit == null) {
+      return DEFAULT_VOUCHERS.map((d) => ({
+        ...d,
+        selected: d.selected && (eligibility[d.id]?.eligible ?? true),
+      }));
+    }
     const byId = new Map(saved.map((v) => [v.id, v]));
     return DEFAULT_VOUCHERS.map((d) => {
       const s = byId.get(d.id);
+      const isElig = eligibility[d.id]?.eligible ?? true;
       if (!s) return { ...d, selected: false };
       return {
         id: d.id,
-        selected: Boolean(s.selected),
+        selected: Boolean(s.selected) && isElig,
         option: s.option || d.option,
         mode: s.mode === "manual" ? "manual" : "ref",
         manual_amount: s.manual_amount ? String(s.manual_amount) : "",
@@ -46,12 +56,28 @@ export const Step01BudgetPage: React.FC = () => {
 
   const [months, setMonths] = useState<number>(session?.budget?.months || 6);
   const [ratio, setRatio] = useState<number>(session?.budget?.conversion_ratio || 20);
-  const [targetPct, setTargetPct] = useState<number>(80);
+  const [targetPct, setTargetPct] = useState<number>(() => {
+    if (session?.budget?.target_pct) return session.budget.target_pct;
+    const lim = session?.budget?.total_limit || 0;
+    const tgt = session?.budget?.target_budget || 0;
+    if (lim > 0 && tgt > 0) return Math.min(100, Math.max(10, Math.round((tgt / lim) * 100)));
+    return 80;
+  });
   const [saving, setSaving] = useState(false);
 
-  const eligibility = session?.budget?.eligibility || {};
+  // Auto-deselect any voucher that became ineligible after profile changes
+  useEffect(() => {
+    setVouchers((prev) =>
+      prev.map((v) =>
+        eligibility[v.id] && !eligibility[v.id].eligible && v.selected
+          ? { ...v, selected: false }
+          : v,
+      ),
+    );
+  }, [eligibility]);
 
   const updateVoucher = (id: VoucherDraft["id"], patch: Partial<VoucherDraft>) => {
+    if (patch.manual_amount !== undefined && !/^\d{0,9}$/.test(patch.manual_amount)) return;
     setVouchers((prev) => prev.map((v) => (v.id === id ? { ...v, ...patch } : v)));
   };
 
@@ -61,6 +87,7 @@ export const Step01BudgetPage: React.FC = () => {
     let sum = 0;
     for (const v of vouchers) {
       if (!v.selected) continue;
+      if (eligibility[v.id] && !eligibility[v.id].eligible) continue;
       if (v.mode === "manual" || v.option === "manual") {
         sum += Number(v.manual_amount.replace(/[^0-9]/g, "")) || 0;
       } else if (v.id === "activity") {
@@ -77,11 +104,11 @@ export const Step01BudgetPage: React.FC = () => {
       }
     }
     return sum;
-  }, [vouchers, vMeta.data]);
+  }, [vouchers, vMeta.data, eligibility]);
 
-  const monthlyLimit = Math.floor(monthlyVoucherTotal * (ratio / 100));
+  const monthlyLimit = Math.floor(monthlyVoucherTotal * ratio / 100);
   const totalLimit = monthlyLimit * months;
-  const targetBudget = Math.floor(totalLimit * (targetPct / 100));
+  const targetBudget = Math.floor(totalLimit * targetPct / 100);
 
   const actSelected = vouchers.find((v) => v.id === "activity")?.selected;
   const dayV = vouchers.find((v) => v.id === "day");
@@ -115,7 +142,6 @@ export const Step01BudgetPage: React.FC = () => {
           })),
         conversion_ratio: ratio,
         months,
-        target_budget: targetBudget,
         target_pct: targetPct,
       };
       const updated = await saveBudget(session.session_id, payload);
@@ -187,8 +213,9 @@ export const Step01BudgetPage: React.FC = () => {
             >
               <button
                 type="button"
-                onClick={() => updateVoucher(v.id, { selected: !v.selected })}
-                className="w-full flex items-start gap-2.5 text-left"
+                disabled={!isElig}
+                onClick={() => isElig && updateVoucher(v.id, { selected: !v.selected })}
+                className="w-full flex items-start gap-2.5 text-left disabled:cursor-not-allowed"
               >
                 <span
                   className={`mt-0.5 w-5 h-5 rounded-md border grid place-items-center shrink-0 ${
@@ -201,8 +228,8 @@ export const Step01BudgetPage: React.FC = () => {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-extrabold text-ink">{info.title}</span>
                     {!isElig && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-line text-muted">
-                        자격 참고
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-line text-muted shrink-0">
+                        자격 미충족
                       </span>
                     )}
                   </div>
@@ -212,11 +239,12 @@ export const Step01BudgetPage: React.FC = () => {
                 </div>
               </button>
 
-              {v.selected && (
+              {v.selected && isElig && (
                 <div className="mt-3 pt-3 border-t border-acc/20 space-y-2">
                   {v.id === "activity" && (
                     <>
                       <select
+                        aria-label="활동지원 구간 선택"
                         value={v.mode === "manual" ? "manual" : v.option}
                         onChange={(e) => {
                           if (e.target.value === "manual") {
@@ -248,43 +276,127 @@ export const Step01BudgetPage: React.FC = () => {
                   )}
 
                   {v.id === "day" && (
-                    <div className="grid grid-cols-2 gap-2">
-                      {(vMeta.data?.day_activity_options || []).map((opt) => (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(vMeta.data?.day_activity_options || []).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updateVoucher("day", { option: opt.id })}
+                            className={`touch-btn px-2 py-2 rounded-xl border text-xs font-bold ${
+                              v.option === opt.id
+                                ? "bg-white border-pri text-pri"
+                                : "bg-white/70 border-line text-ink"
+                            }`}
+                          >
+                            <div>{opt.label}</div>
+                            <div className="text-[10px] text-muted">{formatWon(opt.ref_monthly_krw)}</div>
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
                         <button
-                          key={opt.id}
                           type="button"
-                          onClick={() => updateVoucher("day", { option: opt.id, mode: "ref" })}
-                          className={`touch-btn px-2 py-2 rounded-xl border text-xs font-bold ${
-                            v.option === opt.id
-                              ? "bg-white border-pri text-pri"
-                              : "bg-white/70 border-line text-ink"
+                          onClick={() => updateVoucher("day", { mode: "ref" })}
+                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
+                            v.mode === "ref" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
                           }`}
                         >
-                          <div>{opt.label}</div>
-                          <div className="text-[10px] text-muted">{formatWon(opt.ref_monthly_krw)}</div>
+                          참고 계산값 사용
                         </button>
-                      ))}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => updateVoucher("day", { mode: "manual" })}
+                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
+                            v.mode === "manual" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
+                          }`}
+                        >
+                          금액 직접 입력
+                        </button>
+                      </div>
+                      {v.mode === "manual" && (
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          value={v.manual_amount}
+                          onChange={(e) => updateVoucher("day", { manual_amount: e.target.value })}
+                          placeholder="통지서 월 금액(원) 입력"
+                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                        />
+                      )}
+                    </>
                   )}
 
                   {v.id === "after" && (
-                    <div className="text-xs font-bold text-pri bg-white px-3 py-2 rounded-xl border border-line">
-                      월 66시간 참고 금액: {formatWon(vMeta.data?.after_school_option.ref_monthly_krw || 1139820)}
-                    </div>
+                    <>
+                      <div className="text-xs font-bold text-pri bg-white px-3 py-2 rounded-xl border border-line">
+                        월 66시간 참고 금액: {formatWon(vMeta.data?.after_school_option.ref_monthly_krw || 1139820)}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => updateVoucher("after", { mode: "ref" })}
+                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
+                            v.mode === "ref" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
+                          }`}
+                        >
+                          참고 계산값 사용
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateVoucher("after", { mode: "manual" })}
+                          className={`py-1.5 rounded-lg border text-[11px] font-bold ${
+                            v.mode === "manual" ? "bg-white border-pri text-pri" : "bg-white/60 border-line text-muted"
+                          }`}
+                        >
+                          금액 직접 입력
+                        </button>
+                      </div>
+                      {v.mode === "manual" && (
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          value={v.manual_amount}
+                          onChange={(e) => updateVoucher("after", { manual_amount: e.target.value })}
+                          placeholder="통지서 월 금액(원) 입력"
+                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                        />
+                      )}
+                    </>
                   )}
 
                   {v.id === "rehab" && (
-                    <select
-                      value={v.option}
-                      onChange={(e) => updateVoucher("rehab", { option: e.target.value, mode: "ref" })}
-                      className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold text-ink"
-                    >
-                      {(vMeta.data?.rehab_options || []).map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.label} · 월 {r.monthly_krw.toLocaleString()}원
-                        </option>
-                      ))}
-                    </select>
+                    <>
+                      <select
+                        aria-label="발달재활 소득유형 선택"
+                        value={v.mode === "manual" ? "manual" : v.option}
+                        onChange={(e) => {
+                          if (e.target.value === "manual") {
+                            updateVoucher("rehab", { mode: "manual", option: "manual" });
+                          } else {
+                            updateVoucher("rehab", { option: e.target.value, mode: "ref" });
+                          }
+                        }}
+                        className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold text-ink"
+                      >
+                        {(vMeta.data?.rehab_options || []).map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.label} · 월 {r.monthly_krw.toLocaleString()}원
+                          </option>
+                        ))}
+                        <option value="manual">통지서 금액 직접 입력</option>
+                      </select>
+                      {v.mode === "manual" && (
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          value={v.manual_amount}
+                          onChange={(e) => updateVoucher("rehab", { manual_amount: e.target.value })}
+                          placeholder="월 바우처 금액(원) 입력"
+                          className="touch-btn w-full px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold"
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -374,7 +486,7 @@ export const Step01BudgetPage: React.FC = () => {
           </div>
           <input
             type="range"
-            min={30}
+            min={10}
             max={100}
             step={5}
             value={targetPct}
@@ -383,7 +495,7 @@ export const Step01BudgetPage: React.FC = () => {
             className="w-full accent-[#BF410D] cursor-pointer"
           />
           <div className="flex justify-between text-[10px] text-muted mt-1">
-            <span>가볍게 30%</span>
+            <span>최소 10%</span>
             <span>월 바우처 합계 {formatWon(monthlyVoucherTotal)}</span>
             <span>한도 100%</span>
           </div>

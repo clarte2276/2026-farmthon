@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from back.database import init_db
+from agent.graph import get_planable_graph
+from back.database import AsyncSessionLocal, init_db
 from back.main import app
+from back.models.session import SharedPlan
+from back.services.voucher_calc import get_eligible_vouchers
 
 
 @pytest_asyncio.fixture
@@ -134,6 +140,10 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
 
     # 6. Step 04: Compose 3 plans
     sel_ids = [c["id"] for c in candidates[:4]]
+    for ids in (["missing"], [sel_ids[0], sel_ids[0]]):
+        invalid = await client.post(f"/api/v1/agent/{sid}/plans/compose", json={"selected_candidate_ids": ids})
+        assert invalid.status_code == 422
+        assert invalid.json()["error_code"] == "INVALID_CANDIDATES"
     comp = await client.post(
         f"/api/v1/agent/{sid}/plans/compose",
         json={"selected_candidate_ids": sel_ids},
@@ -176,8 +186,194 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     # 10. Shared plan & Export text
     shared = await client.get(f"/api/v1/plans/shared/{share_code}")
     assert shared.status_code == 200
+    assert shared.headers["Cache-Control"] == "no-store"
     assert shared.json()["share_code"] == share_code
+    snapshot = shared.json()["snapshot"]
+    assert sid not in shared.text
+    assert "birth_date" not in snapshot["profile"]
+    assert "1998-05-10" not in shared.text
+    assert snapshot["plan"]["items"][0]["count"] == 1
 
     exp = await client.get(f"/api/v1/plans/{sid}/export-text")
     assert exp.status_code == 200
     assert "플랜에이블 개인예산 모의 이용계획서" in exp.json()["text"]
+    assert "지적장애" in exp.json()["text"]
+    assert "바우처:" in exp.json()["text"]
+
+    # A changed budget invalidates the draft combinations, not the previously shared plan.
+    changed = await client.put(f"/api/v1/sessions/{sid}/budget", json={
+        "vouchers": [{"id": "activity", "option": "14"}],
+        "target_budget": 0,
+    })
+    state = changed.json()
+    assert state["budget"]["total_limit"] > 0
+    assert state["budget"]["target_budget"] == 0
+    assert state["status"] == "draft" and state["current_step"] == 2
+    assert state["plans"] == [] and state["share_code"] is None
+    assert (await client.get(f"/api/v1/plans/{sid}/export-text")).status_code == 400
+
+    recomposed = await client.post(f"/api/v1/agent/{sid}/plans/compose", json={"selected_candidate_ids": sel_ids})
+    assert recomposed.status_code == 200
+    zero_plan = recomposed.json()["plans"][0]
+    assert zero_plan["total_cost"] == zero_plan["remaining_budget"] == 0
+    one_paid_item = [int(item["unit_price"] > 0) for item in zero_plan["items"]]
+    assert any(one_paid_item)
+    overflow = await client.post(f"/api/v1/agent/{sid}/plans/finalize", json={"final_counts": one_paid_item})
+    assert overflow.status_code == 422
+    assert overflow.json()["detail"]["target_budget"] == 0
+    reconfirmed = await client.post(f"/api/v1/agent/{sid}/plans/finalize", json={})
+    assert reconfirmed.status_code == 200
+    assert reconfirmed.json()["share_code"] != share_code
+    original_share = await client.get(f"/api/v1/plans/shared/{share_code}")
+    assert original_share.json()["snapshot"] == snapshot
+
+    # A disability change also invalidates recommendations and refreshes voucher warnings.
+    personalized = await client.put(f"/api/v1/sessions/{sid}/profile", json={
+        "birth_date": "1998-05-10", "sigungu_code": "50110", "primary_disability": "D01",
+    })
+    state = personalized.json()
+    assert state["status"] == "draft" and state["current_step"] == 1
+    assert state["candidates"] == [] and state["policy_checklist"] == []
+    assert state["budget"]["target_budget"] == 0
+    assert state["budget"]["eligibility"]["day"]["eligible"] is False
+    assert "R7_COVERAGE_GAP" not in {w["code"] for w in state["warnings"]}
+
+
+@pytest.mark.asyncio
+async def test_ineligible_vouchers_excluded_and_multiturn_no_message_duplication(client: AsyncClient):
+    s_res = await client.post("/api/v1/sessions")
+    sid = s_res.json()["session_id"]
+
+    # 28-year-old with D01 (지체장애): eligible for activity ONLY (not day/after/rehab)
+    p_res = await client.put(
+        f"/api/v1/sessions/{sid}/profile",
+        json={
+            "writer_role": "본인",
+            "birth_date": "1998-05-10",
+            "sigungu_code": "50110",
+            "primary_disability": "D01",
+            "severity": "중증",
+            "income_bracket": "general",
+        },
+    )
+    assert p_res.status_code == 200
+
+    # Submit activity (eligible) + day & after (both ineligible)
+    b_res = await client.put(
+        f"/api/v1/sessions/{sid}/budget",
+        json={
+            "vouchers": [
+                {"id": "activity", "selected": True, "option": "10", "mode": "ref"},
+                {"id": "day", "selected": True, "option": "확장형", "mode": "ref"},
+                {"id": "after", "selected": True, "option": "방과후", "mode": "ref"},
+            ],
+            "conversion_ratio": 20,
+            "months": 6,
+            "target_pct": 75,
+        },
+    )
+    assert b_res.status_code == 200
+    b_body = b_res.json()
+    # Only activity (11구간 = 3,112,000) should count; ineligible day/after excluded
+    assert b_body["budget"]["monthly_voucher_total"] == 3112000
+    assert b_body["budget"]["target_pct"] == 75
+    warn_codes = {w["code"] for w in b_body["warnings"]}
+    assert "INELIGIBLE_DAY" in warn_codes
+    assert "INELIGIBLE_AFTER" in warn_codes
+    assert "VOUCHER_DAY_DEDUCTION" not in warn_codes
+
+    blank = await client.post(f"/api/v1/agent/{sid}/vision/chat", json={"message": "  "})
+    assert blank.status_code == 422
+
+    # Multi-turn vision chat must NOT duplicate messages in LangGraph MemorySaver
+    for msg in ("바리스타를 배우고 싶어요", "카페에서 일하는 하루를 꿈꿔요"):
+        r = await client.post(
+            f"/api/v1/agent/{sid}/vision/chat",
+            params={"stream": "false"},
+            json={"message": msg},
+        )
+        assert r.status_code == 200
+
+    snap = await get_planable_graph().aget_state({"configurable": {"thread_id": sid}})
+    # 1 initial greeting + 2 user turns + 2 assistant turns = 5 messages total (no duplication)
+    assert len(snap.values["messages"]) == 5
+
+
+@pytest.mark.asyncio
+async def test_budget_rejects_duplicate_vouchers_and_respects_zero_limit(client: AsyncClient):
+    sid = (await client.post("/api/v1/sessions")).json()["session_id"]
+    url = f"/api/v1/sessions/{sid}"
+    activity = {"id": "activity", "option": "10"}
+    res = await client.put(f"{url}/budget", json={
+        "vouchers": [activity], "target_budget": 1_000_000,
+    })
+    assert res.status_code == 200
+    assert res.json()["budget"]["target_budget"] == res.json()["budget"]["total_limit"] == 0
+
+    profile = {"birth_date": "1998-05-10", "sigungu_code": "50110", "primary_disability": "D01"}
+    assert (await client.put(f"{url}/profile", json={**profile, "birth_date": "1998-02-30"})).status_code == 422
+    assert (await client.put(f"{url}/profile", json=profile)).status_code == 200
+    duplicate = await client.put(f"{url}/budget", json={"vouchers": [activity, activity]})
+    assert duplicate.status_code == 422
+    assert duplicate.json()["error_code"] == "DUPLICATE_VOUCHER"
+
+    rounded = await client.put(f"{url}/budget", json={"vouchers": [{
+        "id": "activity", "mode": "manual", "manual_amount": 100,
+    }], "conversion_ratio": 11, "months": 1, "target_pct": 100})
+    assert rounded.json()["budget"]["target_budget"] == 11
+
+
+@pytest.mark.parametrize(("age", "eligible"), [
+    (5, {"rehab"}),
+    (6, {"activity", "after", "rehab"}),
+    (17, {"activity", "after", "rehab"}),
+    (18, {"activity", "day"}),
+    (64, {"activity", "day"}),
+    (65, set()),
+])
+def test_voucher_eligibility_boundaries(age, eligible):
+    assert {key for key, value in get_eligible_vouchers(age, ["D13"]).items() if value["eligible"]} == eligible
+
+
+@pytest.mark.asyncio
+async def test_legacy_shared_plan_hides_private_session_fields(client: AsyncClient):
+    sid = (await client.post("/api/v1/sessions")).json()["session_id"]
+    async with AsyncSessionLocal() as db:
+        db.add(SharedPlan(
+            share_code="LEGACY00",
+            session_id=sid,
+            plan_snapshot_json=json.dumps({
+                "session_id": sid,
+                "profile": {"birth_date": "1998-05-10", "sido": "제주특별자치도"},
+                "plan": {"name": "이전 계획", "items": []},
+            }),
+        ))
+        await db.commit()
+    res = await client.get("/api/v1/plans/shared/legacy00")
+    assert res.status_code == 200
+    assert res.json()["snapshot"]["plan"]["name"] == "이전 계획"
+    assert res.json()["snapshot"]["profile"] == {"sido": "제주특별자치도"}
+    assert sid not in res.text
+
+
+@pytest.mark.asyncio
+async def test_expired_shared_plan_returns_410(client: AsyncClient):
+    s_res = await client.post("/api/v1/sessions")
+    sid = s_res.json()["session_id"]
+    exp_code = f"E{sid.replace('-', '')[:7].upper()}"
+
+    async with AsyncSessionLocal() as db:
+        db.add(
+            SharedPlan(
+                share_code=exp_code,
+                session_id=sid,
+                plan_snapshot_json="{}",
+                policy_checklist_json="[]",
+                expires_at=datetime.now(timezone.utc) - timedelta(days=1),
+            )
+        )
+        await db.commit()
+
+    res = await client.get(f"/api/v1/plans/shared/{exp_code}")
+    assert res.status_code == 410
+    assert res.json()["error_code"] == "SHARE_EXPIRED"

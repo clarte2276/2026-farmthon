@@ -1,10 +1,12 @@
 import { create } from "zustand";
+import { ApiError } from "../api/client";
 import { createSession, getSession, type SessionState } from "../api/planable";
 
 export type WizardStep = "1a" | "1b" | "2" | "3" | "4" | "5" | "6";
 
 const SESSION_KEY = "planable_session_id";
 const BIG_FONT_KEY = "planable_big_font";
+let initializing = false;
 
 interface PlanStore {
   session: SessionState | null;
@@ -58,66 +60,55 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   simCounts: [],
 
   initSession: async () => {
+    if (initializing) return;
+    initializing = true;
     set({ bootstrapping: true });
-    const savedId = localStorage.getItem(SESSION_KEY);
-    if (savedId) {
-      try {
-        const s = await getSession(savedId);
-        const plan = s.plans[s.active_plan_index || 0];
-        set({
-          session: s,
-          step: stepFromSession(s),
-          selectedCandidateIds:
-            s.selected_candidate_ids.length > 0
-              ? s.selected_candidate_ids
-              : s.candidates.slice(0, 3).map((c) => c.id),
-          activePlanIndex: s.active_plan_index || 0,
-          simCounts: plan ? plan.items.map((it) => it.count) : [],
-          bootstrapping: false,
-        });
-        return;
-      } catch {
-        localStorage.removeItem(SESSION_KEY);
-      }
-    }
     try {
-      const s = await createSession();
+      const savedId = localStorage.getItem(SESSION_KEY);
+      const saved = savedId ? await getSession(savedId).catch((err) => {
+        if (err instanceof ApiError && err.errorCode === "SESSION_NOT_FOUND") return null;
+        throw err;
+      }) : null;
+      const s = saved ?? await createSession();
       localStorage.setItem(SESSION_KEY, s.session_id);
+      get().setSession(s);
       set({
-        session: s,
-        step: "1a",
-        selectedCandidateIds: [],
-        activePlanIndex: 0,
-        simCounts: [],
-        bootstrapping: false,
+        step: stepFromSession(s),
+        selectedCandidateIds: s.selected_candidate_ids.length > 0
+          ? s.selected_candidate_ids
+          : s.candidates.slice(0, 3).map((c) => c.id),
       });
     } catch {
-      set({ bootstrapping: false, toast: "백엔드 서버에 연결할 수 없어요. 서버가 켜져 있는지 확인해 주세요." });
+      get().showToast("백엔드 서버에 연결할 수 없어요. 서버가 켜져 있는지 확인해 주세요.");
+    } finally {
+      initializing = false;
+      set({ bootstrapping: false });
     }
   },
 
   resetSession: async () => {
-    localStorage.removeItem(SESSION_KEY);
     set({ bootstrapping: true });
-    const s = await createSession();
-    localStorage.setItem(SESSION_KEY, s.session_id);
-    set({
-      session: s,
-      step: "1a",
-      selectedCandidateIds: [],
-      activePlanIndex: 0,
-      simCounts: [],
-      bootstrapping: false,
-    });
+    try {
+      const s = await createSession();
+      localStorage.setItem(SESSION_KEY, s.session_id);
+      get().setSession(s);
+      set({ step: "1a" });
+    } catch {
+      get().showToast("새 계획을 시작하지 못했어요. 기존 계획은 그대로 남아 있어요.");
+    } finally {
+      set({ bootstrapping: false });
+    }
   },
 
   setSession: (s) => {
-    const idx = s.active_plan_index ?? get().activePlanIndex ?? 0;
+    const idx = s.active_plan_index;
     const plan = s.plans[idx];
+    const candidateIds = new Set(s.candidates.map((c) => c.id));
     set({
       session: s,
+      selectedCandidateIds: get().selectedCandidateIds.filter((id) => candidateIds.has(id)),
       activePlanIndex: idx,
-      simCounts: plan ? plan.items.map((it) => it.count) : get().simCounts,
+      simCounts: plan?.items.map((it) => it.count) ?? [],
     });
   },
 

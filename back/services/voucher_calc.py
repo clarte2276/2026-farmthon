@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import math
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.ontology_store import normalize_disability_code
@@ -51,27 +50,33 @@ DEV_DISABILITY_CODES = {"D13", "D14", "D99"}
 REHAB_DISABILITY_CODES = {"D02", "D03", "D04", "D05", "D13", "D14", "D99"}
 
 
+KST = timezone(timedelta(hours=9))
+
+
 def compute_age(birth_date_str: str) -> Optional[int]:
     if not birth_date_str:
         return None
     try:
-        y, m, d = [int(x) for x in birth_date_str.split("-")]
-        born = date(y, m, d)
-        today = date.today()
-        age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
-        return max(0, age)
-    except Exception:
+        born = date.fromisoformat(birth_date_str)
+    except ValueError:
         return None
+    today = datetime.now(KST).date()
+    if born.isoformat() != birth_date_str or born > today:
+        return None
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
 
 
 def get_eligible_vouchers(age: Optional[int], disability_codes: List[str]) -> Dict[str, Dict[str, Any]]:
-    codes = {normalize_disability_code(c) for c in disability_codes if c}
+    codes = {normalize_disability_code(c) for c in disability_codes if c and c != "D00"}
+    if age is None or not codes:
+        return {
+            vid: {"eligible": False, "reason": "생년월일과 등록 장애유형을 먼저 입력해 주세요."}
+            for vid in ("activity", "day", "after", "rehab")
+        }
     has_dev = bool(codes & DEV_DISABILITY_CODES)
     has_rehab = bool(codes & REHAB_DISABILITY_CODES)
 
     def check_act() -> Tuple[bool, str]:
-        if age is None:
-            return True, "만 6세 이상 ~ 만 65세 미만 대상"
         if 6 <= age < 65:
             return True, "자격 충족"
         if age >= 65:
@@ -79,22 +84,16 @@ def get_eligible_vouchers(age: Optional[int], disability_codes: List[str]) -> Di
         return False, "만 6세 이상부터 이용할 수 있어요"
 
     def check_day() -> Tuple[bool, str]:
-        if age is None:
-            return has_dev or not codes, "만 18세 이상 발달장애인(지적·자폐성) 대상"
-        if age >= 18 and age < 65 and has_dev:
+        if 18 <= age < 65 and has_dev:
             return True, "자격 충족"
         return False, "만 18세~64세 발달장애인(지적·자폐성) 대상이에요"
 
     def check_after() -> Tuple[bool, str]:
-        if age is None:
-            return has_dev or not codes, "만 6세 이상 ~ 만 18세 미만 발달장애인 대상"
         if 6 <= age < 18 and has_dev:
             return True, "자격 충족"
         return False, "만 6세~17세 발달장애인(지적·자폐성) 대상이에요"
 
     def check_rehab() -> Tuple[bool, str]:
-        if age is None:
-            return has_rehab or not codes, "만 18세 미만 뇌병변·지적·자폐·시각·청각·언어장애 대상"
         if age < 18 and has_rehab:
             return True, "자격 충족"
         return False, "만 18세 미만 해당 장애유형 대상이에요"
@@ -124,17 +123,20 @@ def resolve_voucher_amount(v: Dict[str, Any]) -> Tuple[Optional[int], List[Dict[
         return (int(manual) if manual and int(manual) > 0 else None), warns
 
     if vid == "activity":
-        if opt.isdigit():
+        idx: Optional[int] = None
+        if opt.isascii() and opt.isdecimal():
             idx = int(opt)
-            if 0 <= idx < len(ACTIVITY_TIERS):
-                if idx == 14:
-                    warns.append({
-                        "code": "VOUCHER_ACT_15_DIFF",
-                        "level": "info",
-                        "title": "활동지원 15구간 금액 출처 차이 안내",
-                        "message": "활동지원 15구간은 출처에 따라 1,040,000원 / 1,004,000원 차이가 있어 통지서 금액을 확인해 주세요.",
-                    })
-                return ACTIVITY_TIERS[idx]["monthly_krw"], warns
+        elif opt.endswith("구간") and opt[:-2].isascii() and opt[:-2].isdecimal():
+            idx = int(opt[:-2]) - 1
+        if idx is not None and 0 <= idx < len(ACTIVITY_TIERS):
+            if idx == 14:
+                warns.append({
+                    "code": "VOUCHER_ACT_15_DIFF",
+                    "level": "info",
+                    "title": "활동지원 15구간 금액 출처 차이 안내",
+                    "message": "활동지원 15구간은 출처에 따라 1,040,000원 / 1,004,000원 차이가 있어 통지서 금액을 확인해 주세요.",
+                })
+            return ACTIVITY_TIERS[idx]["monthly_krw"], warns
         return None, warns
 
     if vid == "day":
@@ -181,9 +183,11 @@ def calculate_budget_from_request(
             warnings.append({
                 "code": f"INELIGIBLE_{vid.upper()}",
                 "level": "warning",
-                "title": "바우처 자격 조건 확인 필요",
-                "message": eligibility[vid]["reason"],
+                "title": "바우처 자격 조건 미충족 제외",
+                "message": f"{eligibility[vid]['reason']} (합계에서 제외되었어요.)",
             })
+            continue
+        v["eligible"] = True
         amt, v_warns = resolve_voucher_amount(v)
         warnings.extend(v_warns)
         if amt is None:
@@ -206,14 +210,16 @@ def calculate_budget_from_request(
 
     ratio = max(10, min(20, int(conversion_ratio)))
     months = max(1, min(24, int(months)))
-    monthly_limit = math.floor(monthly_total * (ratio / 100.0))
+    monthly_limit = monthly_total * ratio // 100
     total_limit = monthly_limit * months
 
-    if target_budget is not None and target_budget > 0:
-        eff_target = min(int(target_budget), total_limit) if total_limit > 0 else int(target_budget)
+    eff_pct = target_pct if target_pct is not None else 80
+    if target_budget is None:
+        eff_target = total_limit * eff_pct // 100
     else:
-        pct = max(10, min(100, int(target_pct or 80)))
-        eff_target = math.floor(total_limit * (pct / 100.0))
+        eff_target = max(0, min(target_budget, total_limit))
+        if target_pct is None and total_limit:
+            eff_pct = max(10, (eff_target * 100 + total_limit // 2) // total_limit)
 
     return {
         "vouchers": normalized_vouchers,
@@ -225,6 +231,7 @@ def calculate_budget_from_request(
         "monthly_limit": monthly_limit,
         "total_limit": total_limit,
         "target_budget": eff_target,
+        "target_pct": eff_pct,
         "warnings": warnings,
     }
 

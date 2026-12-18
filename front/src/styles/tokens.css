@@ -55,6 +55,11 @@ body {
 
 html[data-big="true"] .touch-btn {
   min-height: 48px;
+  min-width: 48px;
+}
+
+.sticky-below-header {
+  top: var(--header-height, 0px);
 }
 
 .safe-bottom {

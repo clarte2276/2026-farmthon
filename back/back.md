@@ -88,8 +88,8 @@ back/
 
 | Method | Endpoint | 설명 |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/plans/shared/{share_code}` | 카카오톡·이메일로 공유된 최종 모의 이용계획서 읽기 전용 조회 |
-| `GET` | `/api/v1/plans/{session_id}/export-text` | 이메일·카카오톡 복사용 정형 텍스트 요약 생성 (`플랜에이블 개인예산 모의 이용계획서`) |
+| `GET` | `/api/v1/plans/shared/{share_code}` | 읽기 전용 요약 조회. 편집용 세션 ID와 생년월일은 제외하고, 만료 시 `410` 반환. 다시 확정하면 기존 스냅샷과 별도 링크 발급 |
+| `GET` | `/api/v1/plans/{session_id}/export-text` | 확정된 계획의 이메일·카카오톡 복사용 정형 텍스트 요약 생성 (`플랜에이블 개인예산 모의 이용계획서`) |
 
 ## 5. 서버 측 바우처 및 예산 검증 로직 (`services/voucher_calc.py`)
 
@@ -102,7 +102,8 @@ back/
    - `발달재활`: 만 18세 미만 뇌병변·지적·자폐·시각·청각·언어장애 (다/가/나/라/마 소득유형별 지원금).
 2. **개인예산 전환 한도 계산**
    - `monthly_limit = floor(monthly_voucher_total * (conversion_ratio / 100))`
-   - `total_limit = monthly_limit * months`
+   - 같은 바우처는 한 번만 집계하며, 자격 미충족 또는 확인 불가 항목의 금액은 제외합니다.
+   - `total_limit = monthly_limit * months`. 명시적으로 입력한 희망 예산은 `0`을 포함해 이 한도를 넘을 수 없습니다.
    - `remaining_budget = target_budget - sum(item.unit_price * item.count)`
    - Step 05에서 `remaining_budget < 0`이면 Step 06 확정 API(`/finalize`)가 `422 Unprocessable Entity`와 초과 금액을 반환해 무결성을 보장합니다.
 

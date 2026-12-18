@@ -69,6 +69,29 @@ def serialize_session(sess: PlanSession) -> SessionStateResponse:
     )
 
 
+def clear_confirmation(sess: PlanSession) -> None:
+    if sess.status == "confirmed":
+        sess.policy_citations_json = "[]"
+    sess.status = "draft"
+    sess.share_code = None
+    sess.policy_checklist_json = "[]"
+
+
+def clear_plans(sess: PlanSession, step: int) -> None:
+    clear_confirmation(sess)
+    sess.plans_json = "[]"
+    sess.selected_candidate_ids_json = "[]"
+    sess.active_plan_index = 0
+    sess.current_step = step
+
+
+async def _refresh_profile_context(sess: PlanSession, budget_warnings: list[dict[str, str]]) -> None:
+    agent_out = await run_agent_stage(sess, stage="validate_profile")
+    warnings = {w["code"]: w for w in [*(agent_out.get("warnings") or []), *budget_warnings]}
+    sess.ontology_context_json = json.dumps(agent_out.get("ontology_context") or {}, ensure_ascii=False)
+    sess.warnings_json = json.dumps(list(warnings.values()), ensure_ascii=False)
+
+
 async def get_session_or_404(db: AsyncSession, session_id: str) -> PlanSession:
     stmt = (
         select(PlanSession)
@@ -134,10 +157,17 @@ async def update_profile(
                 sido = r["sido"]
                 break
 
-    primary_code = normalize_disability_code(payload.primary_disability) if payload.primary_disability else ""
-    secondary_codes = [normalize_disability_code(d) for d in payload.secondary_disabilities if d]
+    primary_code = normalize_disability_code(payload.primary_disability)
+    secondary_codes = list(dict.fromkeys(normalize_disability_code(d) for d in payload.secondary_disabilities if d))
+    all_codes = [c for c in [primary_code, *secondary_codes] if c]
     age = compute_age(payload.birth_date)
+    if payload.birth_date and age is None:
+        raise HTTPException(422, detail={"error_code": "INVALID_BIRTH_DATE", "message": "생년월일을 확인해 주세요."})
+    if any(c == "D00" or c not in store.disabilities for c in all_codes):
+        raise HTTPException(422, detail={"error_code": "INVALID_DISABILITY", "message": "등록 장애유형을 확인해 주세요."})
+    secondary_codes = [c for c in secondary_codes if c and c != primary_code]
 
+    old_profile = session_to_profile_dict(sess)
     sess.writer_role = payload.writer_role
     sess.birth_date = payload.birth_date
     sess.age = age
@@ -149,17 +179,32 @@ async def update_profile(
     sess.secondary_disabilities_json = json.dumps(secondary_codes, ensure_ascii=False)
     sess.severity = payload.severity
     sess.income_bracket = payload.income_bracket
-    sess.current_step = max(sess.current_step, 1)
+    if old_profile != session_to_profile_dict(sess):
+        clear_plans(sess, 1)
+        sess.candidates_json = "[]"
+        sess.policy_citations_json = "[]"
+        sess.ontology_context_json = "{}"
 
-    # Run LangGraph validate_profile node (R1/R2/R3/R7/R8)
-    agent_out = await run_agent_stage(sess, stage="validate_profile")
-    sess.ontology_context_json = json.dumps(agent_out.get("ontology_context") or {}, ensure_ascii=False)
-    sess.warnings_json = json.dumps(agent_out.get("warnings") or [], ensure_ascii=False)
-
-    # Refresh voucher eligibility metadata inside budget_json
     budget = _loads(sess.budget_json, {})
-    budget["eligibility"] = get_eligible_vouchers(age, [primary_code, *secondary_codes])
+    budget_warnings = []
+    if "total_limit" in budget:
+        recalc = calculate_budget_from_request(
+            vouchers=budget.get("vouchers", []),
+            conversion_ratio=budget.get("conversion_ratio", 20),
+            months=budget.get("months", 6),
+            target_budget=0 if budget.get("target_budget") == 0 else None,
+            target_pct=budget.get("target_pct"),
+            age=age,
+            disability_codes=all_codes,
+        )
+        budget_warnings = recalc.pop("warnings")
+        if recalc["total_limit"] == budget["total_limit"] and "target_budget" in budget:
+            recalc["target_budget"] = min(budget["target_budget"], recalc["total_limit"])
+        budget = recalc
+    else:
+        budget["eligibility"] = get_eligible_vouchers(age, all_codes)
     sess.budget_json = json.dumps(budget, ensure_ascii=False)
+    await _refresh_profile_context(sess, budget_warnings)
 
     await db.commit()
     sess = await get_session_or_404(db, session_id)
@@ -174,6 +219,9 @@ async def update_budget(
 ):
     sess = await get_session_or_404(db, session_id)
     all_codes = [c for c in [sess.primary_disability, *_loads(sess.secondary_disabilities_json, [])] if c]
+    ids = [v.id for v in payload.vouchers]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(422, detail={"error_code": "DUPLICATE_VOUCHER", "message": "같은 바우처는 한 번만 선택해 주세요."})
 
     calc = calculate_budget_from_request(
         vouchers=[v.model_dump() for v in payload.vouchers],
@@ -185,18 +233,12 @@ async def update_budget(
         disability_codes=all_codes,
     )
 
-    budget_warnings = calc.pop("warnings", [])
+    budget_warnings = calc.pop("warnings")
+    if calc != _loads(sess.budget_json, {}):
+        clear_plans(sess, 2)
     sess.budget_json = json.dumps(calc, ensure_ascii=False)
     sess.current_step = max(sess.current_step, 2)
-
-    # Re-run validate_profile so R8 & voucher warnings stay synchronized in ontology_context
-    agent_out = await run_agent_stage(sess, stage="validate_profile")
-    merged_warnings: Dict[str, Dict[str, Any]] = {}
-    for w in [*(agent_out.get("warnings") or []), *budget_warnings]:
-        merged_warnings[w.get("code", w.get("title", ""))] = w
-
-    sess.ontology_context_json = json.dumps(agent_out.get("ontology_context") or {}, ensure_ascii=False)
-    sess.warnings_json = json.dumps(list(merged_warnings.values()), ensure_ascii=False)
+    await _refresh_profile_context(sess, budget_warnings)
 
     await db.commit()
     sess = await get_session_or_404(db, session_id)

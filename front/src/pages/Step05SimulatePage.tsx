@@ -14,15 +14,17 @@ export const Step05SimulatePage: React.FC = () => {
     setSession,
     setStep,
     activePlanIndex,
+    setActivePlanIndex,
     simCounts,
     setSimCounts,
     setTtsText,
     showToast,
   } = usePlanStore();
 
-  const plan = session?.plans[activePlanIndex];
+  const plans = session?.plans || [];
+  const plan = plans[activePlanIndex];
   const targetBudget =
-    session?.budget?.target_budget || session?.budget?.total_limit || 1_000_000;
+    session?.budget?.target_budget ?? session?.budget?.total_limit ?? 0;
 
   const [aiRequest, setAiRequest] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
@@ -30,6 +32,7 @@ export const Step05SimulatePage: React.FC = () => {
   const [highlighted, setHighlighted] = useState<number[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
+  const busy = aiLoading || finalizing;
 
   // Initialize local counts if empty
   useEffect(() => {
@@ -66,12 +69,11 @@ export const Step05SimulatePage: React.FC = () => {
 
   const handleAiModify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session || !aiRequest.trim() || aiLoading) return;
+    if (!session || !aiRequest.trim() || busy) return;
     setAiLoading(true);
     try {
       const res = await modifyPlan(session.session_id, activePlanIndex, aiRequest.trim(), counts);
-      const nextCounts = res.plan.items.map((it) => it.count);
-      setSimCounts(nextCounts);
+      setSession(res.session);
       setAiReply(res.assistant_reply);
       setHighlighted(res.plan.last_changed_indices || []);
       setAiRequest("");
@@ -84,7 +86,7 @@ export const Step05SimulatePage: React.FC = () => {
   };
 
   const handleConfirmFinalize = async () => {
-    if (!session || finalizing) return;
+    if (!session || busy || overflow) return;
     setFinalizing(true);
     try {
       const res = await finalizePlan(session.session_id, activePlanIndex, counts);
@@ -114,6 +116,7 @@ export const Step05SimulatePage: React.FC = () => {
         <div className="flex gap-2">
           <button
             type="button"
+            disabled={busy}
             onClick={() => setStep("4")}
             className="touch-btn px-4 rounded-xl border border-line bg-white text-sm font-bold text-ink"
           >
@@ -121,7 +124,7 @@ export const Step05SimulatePage: React.FC = () => {
           </button>
           <button
             type="button"
-            disabled={overflow}
+            disabled={overflow || busy}
             onClick={() => setConfirmOpen(true)}
             className="touch-btn flex-1 rounded-xl bg-pri text-white font-extrabold text-sm shadow-sm disabled:opacity-40"
           >
@@ -135,12 +138,51 @@ export const Step05SimulatePage: React.FC = () => {
         stepLabel="시뮬레이션"
         title="계획을 조정해 볼까요?"
         subtitle={`선택한 조합 ${activePlanIndex + 1} (${plan.name})의 횟수를 마음대로 바꿔 보세요.`}
-        onBack={() => setStep("4")}
+        onBack={busy ? undefined : () => setStep("4")}
       />
+
+      {/* 3 Combination Switcher Tabs */}
+      {plans.length > 1 && (
+        <div className="grid grid-cols-3 gap-1.5 mb-3">
+          {plans.map((p, idx) => (
+            <button
+              key={idx}
+              type="button"
+              aria-pressed={activePlanIndex === idx}
+              disabled={busy}
+              onClick={() => {
+                if (idx !== activePlanIndex) {
+                  setActivePlanIndex(idx);
+                  setAiReply(null);
+                  setHighlighted([]);
+                }
+              }}
+              className={`touch-btn px-2 py-2 rounded-xl border text-center transition ${
+                activePlanIndex === idx
+                  ? "bg-pri text-white border-pri shadow-sm"
+                  : "bg-white text-ink border-line hover:bg-canvas"
+              }`}
+            >
+              <div className="text-[11px] font-extrabold">조합 {idx + 1}</div>
+              <div
+                className={`text-[10px] truncate mt-0.5 ${
+                  activePlanIndex === idx ? "text-white/90" : "text-muted"
+                }`}
+              >
+                {p.strategy === "balanced"
+                  ? "균형 있게"
+                  : p.strategy === "focused"
+                    ? "핵심 중심"
+                    : "가볍게 60%"}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Sticky Budget Status Bar */}
       <div
-        className={`sticky top-[78px] z-20 mb-4 rounded-2xl p-3.5 border shadow-sm transition-colors ${
+        className={`sticky sticky-below-header z-20 mb-4 rounded-2xl p-3.5 border shadow-sm transition-colors ${
           overflow ? "bg-dangerBg border-danger/40" : "bg-peach border-acc/35"
         }`}
       >
@@ -204,6 +246,7 @@ export const Step05SimulatePage: React.FC = () => {
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-line">
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => adjustCount(idx, -1)}
                   aria-label={`${it.title} 횟수 줄이기`}
                   className="w-12 h-12 rounded-xl border border-line bg-canvas hover:bg-peach grid place-items-center text-ink active:scale-95 transition"
@@ -216,6 +259,7 @@ export const Step05SimulatePage: React.FC = () => {
                 </div>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => adjustCount(idx, 1)}
                   aria-label={`${it.title} 횟수 늘리기`}
                   className="w-12 h-12 rounded-xl border border-acc/40 bg-peach hover:bg-acc hover:text-white grid place-items-center text-pri active:scale-95 transition"
@@ -239,13 +283,13 @@ export const Step05SimulatePage: React.FC = () => {
             type="text"
             value={aiRequest}
             onChange={(e) => setAiRequest(e.target.value)}
-            disabled={aiLoading}
+            disabled={busy}
             placeholder="예) 커피 모임을 두 번 더 하고 싶어요"
             className="touch-btn flex-1 px-3 py-2.5 rounded-xl border border-line bg-white text-xs text-ink"
           />
           <button
             type="submit"
-            disabled={aiLoading || !aiRequest.trim()}
+            disabled={busy || !aiRequest.trim()}
             className="touch-btn px-4 rounded-xl bg-ink text-white text-xs font-extrabold disabled:opacity-40"
           >
             {aiLoading ? "조정 중..." : "보내기"}

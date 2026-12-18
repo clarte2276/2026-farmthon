@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, RefreshCw, X } from "lucide-react";
 import { formatWon } from "../api/client";
 import {
@@ -31,6 +31,7 @@ export const Step03CandidatesPage: React.FC = () => {
     showToast,
   } = usePlanStore();
 
+  const inFlight = useRef(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | CandidateItem["source_type"]>("all");
@@ -44,7 +45,8 @@ export const Step03CandidatesPage: React.FC = () => {
   const candidates = session?.candidates || [];
 
   const runRecommend = async () => {
-    if (!session) return;
+    if (!session || inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     setErrorMsg(null);
     setProgressSteps([
@@ -68,13 +70,14 @@ export const Step03CandidatesPage: React.FC = () => {
       const refreshed = await getSession(session.session_id);
       setSession(refreshed);
       const list = refreshed.candidates.length > 0 ? refreshed.candidates : received;
-      if (selectedCandidateIds.length === 0 && list.length > 0) {
+      if (usePlanStore.getState().selectedCandidateIds.length === 0) {
         setSelectedCandidateIds(list.slice(0, 3).map((c) => c.id));
       }
     } catch (err: any) {
       setErrorMsg(err?.message || "후보를 불러오는 중 문제가 생겼어요.");
       showToast(err?.message || "후보 조회 실패");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };
@@ -135,7 +138,7 @@ export const Step03CandidatesPage: React.FC = () => {
         stepLabel="활동·지원 후보 선택"
         title="하고 싶은 활동을 골라 주세요"
         subtitle="온톨로지(R4·R5·R6·R7)와 정책 원문 근거가 함께 표시돼요."
-        onBack={() => setStep("2")}
+        onBack={loading ? undefined : () => setStep("2")}
       />
 
       {loading ? (
@@ -191,7 +194,16 @@ export const Step03CandidatesPage: React.FC = () => {
               return (
                 <div
                   key={c.id}
+                  role="checkbox"
+                  aria-checked={sel}
+                  tabIndex={0}
                   onClick={() => toggleSelect(c.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      toggleSelect(c.id);
+                    }
+                  }}
                   className={`rounded-2xl border p-4 cursor-pointer transition ${
                     sel ? "bg-peach/70 border-acc shadow-sm" : "bg-white border-line hover:bg-canvas"
                   }`}
@@ -254,6 +266,9 @@ export const Step03CandidatesPage: React.FC = () => {
           onClick={() => setCitationModal(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="정책 원문 RAG 근거"
             className="w-full max-w-[440px] bg-white rounded-t-2xl p-5 safe-bottom shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
@@ -263,8 +278,9 @@ export const Step03CandidatesPage: React.FC = () => {
               </span>
               <button
                 type="button"
+                aria-label="닫기"
                 onClick={() => setCitationModal(null)}
-                className="p-1 text-muted hover:text-ink"
+                className="p-2 text-muted hover:text-ink"
               >
                 <X className="w-4 h-4" />
               </button>

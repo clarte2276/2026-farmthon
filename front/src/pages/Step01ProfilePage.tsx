@@ -328,7 +328,11 @@ export const Step01ProfilePage: React.FC = () => {
         <select
           aria-label="주 장애유형"
           value={primaryDisability}
-          onChange={(e) => setPrimaryDisability(e.target.value)}
+          onChange={(e) => {
+            const nextPrimary = e.target.value;
+            setPrimaryDisability(nextPrimary);
+            setSecondaryDisabilities((prev) => prev.filter((c) => c !== nextPrimary));
+          }}
           className="touch-btn w-full px-3 py-2.5 rounded-xl border border-line bg-white text-sm font-bold text-ink"
         >
           {(disabilitiesQuery.data?.disabilities || []).map((d) => (
@@ -341,6 +345,7 @@ export const Step01ProfilePage: React.FC = () => {
         {secondaryDisabilities.map((code, idx) => (
           <div key={idx} className="flex items-center gap-2 mt-2">
             <select
+              aria-label={`부 장애유형 ${idx + 1}`}
               value={code}
               onChange={(e) => {
                 const next = [...secondaryDisabilities];
@@ -349,11 +354,13 @@ export const Step01ProfilePage: React.FC = () => {
               }}
               className="touch-btn flex-1 px-3 py-2 rounded-xl border border-line bg-white text-xs font-bold text-ink"
             >
-              {(disabilitiesQuery.data?.disabilities || []).map((d) => (
-                <option key={d.code} value={d.code}>
-                  부 장애: {d.korean_name}
-                </option>
-              ))}
+              {(disabilitiesQuery.data?.disabilities || [])
+                .filter((d) => d.code === code || (d.code !== primaryDisability && !secondaryDisabilities.includes(d.code)))
+                .map((d) => (
+                  <option key={d.code} value={d.code}>
+                    부 장애: {d.korean_name}
+                  </option>
+                ))}
             </select>
             <button
               type="button"

@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
-from agent.ontology_store import normalize_disability_code
+from agent.ontology_store import get_ontology_store, normalize_disability_code
 from agent.prompts import CANDIDATE_RECOMMENDER_SYSTEM_PROMPT
 from agent.state import CandidateListOutput, PlanableAgentState
 from agent.tools import (
@@ -58,11 +58,31 @@ def ontology_enricher_node(state: PlanableAgentState) -> Dict[str, Any]:
     keywords = vision.get("keywords") or []
 
     dcode = normalize_disability_code(profile.get("primary_disability") or "D00")
+    secondary_codes = [
+        normalize_disability_code(c) for c in (profile.get("secondary_disabilities") or []) if c
+    ]
     income = profile.get("income_bracket") or "general"
 
     devices_res = search_assistive_devices(dcode, income_bracket=income, limit=8)
     services_res = search_welfare_services(dcode, limit=8)
     rules_res = get_nhis_benefit_rules(dcode)
+
+    # Supplement with secondary disabilities if present (keeping primary matches first)
+    seen_dev_ids = {d["device_id"] for d in devices_res.get("top_devices", [])}
+    seen_svc_ids = {s["service_id"] for s in services_res.get("top_services", [])}
+    for sec in secondary_codes:
+        if sec == dcode:
+            continue
+        sec_devs = search_assistive_devices(sec, income_bracket=income, limit=4)
+        for d in sec_devs.get("top_devices", []):
+            if d["device_id"] not in seen_dev_ids and len(devices_res["top_devices"]) < 12:
+                seen_dev_ids.add(d["device_id"])
+                devices_res["top_devices"].append(d)
+        sec_svcs = search_welfare_services(sec, limit=4)
+        for s in sec_svcs.get("top_services", []):
+            if s["service_id"] not in seen_svc_ids and len(services_res["top_services"]) < 12:
+                seen_svc_ids.add(s["service_id"])
+                services_res["top_services"].append(s)
 
     rag_query = " ".join(["개인예산제", "보조기기", *keywords[:5]])
     policy_res = search_policy_chunks(query=rag_query, disability_query=dcode, top_k=6)
@@ -181,6 +201,19 @@ def _build_grounded_candidates(state: PlanableAgentState) -> List[Dict[str, Any]
         if is_r7_gap and dev.get("source_program") in ("KEAD_Work", "MOHW_Grant"):
             badges.append("R7 대체채널 추천")
 
+        # Pick the most relevant policy chunk for this device's program/category
+        dev_citation = default_citation
+        program_kw = {
+            "NHIS_Insured": "건강보험",
+            "KEAD_Work": "고용공단",
+            "MOHW_Grant": "교부",
+        }.get(dev.get("source_program", ""), "보조기기")
+        for c in citations:
+            hay = f"{c.get('program_name', '')} {c.get('section_title', '')} {c.get('excerpt', '')}"
+            if (dev.get("category_ko") and dev["category_ko"] in hay) or program_kw in hay:
+                dev_citation = c
+                break
+
         candidates.append({
             "id": f"dev_{dev['device_id']}",
             "title": dev["korean_name"],
@@ -195,7 +228,7 @@ def _build_grounded_candidates(state: PlanableAgentState) -> List[Dict[str, Any]
             "ontology_badges": badges,
             "device_id": dev["device_id"],
             "service_id": None,
-            "policy_citation": citations[1] if len(citations) > 1 else default_citation,
+            "policy_citation": dev_citation,
         })
 
     # 3. Grounded Welfare Services from final_ontology.ttl (top 2)
@@ -227,8 +260,10 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
 
     if has_valid_openrouter_key() and grounded:
         try:
+            store = get_ontology_store()
             llm = get_openrouter_llm(temperature=0.2, streaming=False).with_structured_output(CandidateListOutput)
             payload = {
+                "ontology_schema": store.schema_summary(),
                 "vision_summary": state.get("vision_summary") or {},
                 "profile": {
                     "disability": (state.get("profile") or {}).get("primary_disability"),
@@ -237,25 +272,29 @@ def candidate_recommender_node(state: PlanableAgentState) -> Dict[str, Any]:
                 },
                 "grounded_pool": grounded,
             }
-            out: CandidateListOutput = llm.invoke([
+            out: CandidateListOutput | None = llm.invoke([
                 SystemMessage(content=CANDIDATE_RECOMMENDER_SYSTEM_PROMPT),
                 HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
             ])
-            # Re-anchor ontology_badges & device/service IDs from grounded pool to guarantee 0% hallucination
+            # Strictly re-anchor ontology items to grounded pool so devices/services have 0% hallucination
             by_id = {c["id"]: c for c in grounded}
+            seen_ids = set()
             verified: List[Dict[str, Any]] = []
-            for item in out.candidates:
+            for item in (out.candidates if out is not None else []):
                 d = item.model_dump()
+                if d["id"] in seen_ids:
+                    continue
                 if d["id"] in by_id:
-                    orig = by_id[d["id"]]
-                    d["source_type"] = orig["source_type"]
-                    d["unit_price"] = orig["unit_price"]
-                    d["ontology_badges"] = orig["ontology_badges"]
-                    d["device_id"] = orig["device_id"]
-                    d["service_id"] = orig["service_id"]
-                    d["policy_citation"] = orig["policy_citation"]
-                verified.append(d)
-            if len(verified) >= 4:
+                    verified.append(by_id[d["id"]])
+                elif d["source_type"] == "activity" and not d["id"].startswith(("dev_", "svc_")):
+                    d.update(device_id=None, service_id=None, policy_citation=None, ontology_badges=[])
+                    verified.append(d)
+                else:
+                    continue
+                seen_ids.add(d["id"])
+            if verified:
+                if len(verified) < 6:
+                    verified.extend([c for c in grounded if c["id"] not in seen_ids][:6 - len(verified)])
                 return {
                     "candidates": verified[:9],
                     "assistant_reply": f"이야기와 온톨로지 근거를 바탕으로 맞춤 후보 {len(verified[:9])}개를 정리했어요.",

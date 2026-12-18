@@ -105,6 +105,7 @@ export interface SessionState {
     monthly_limit?: number;
     total_limit?: number;
     target_budget?: number;
+    target_pct?: number;
   };
   ontology_context: Record<string, any>;
   warnings: WarningItem[];
@@ -174,6 +175,7 @@ export const modifyPlan = (
   apiFetch<{
     session_id: string;
     active_plan_index: number;
+    session: SessionState;
     plan: PlanOption;
     plans: PlanOption[];
     budget_valid: boolean;
@@ -215,6 +217,14 @@ export const fetchSharedPlan = (shareCode: string) =>
     share_code: string;
     created_at: string | null;
     expires_at: string | null;
-    snapshot: Record<string, any>;
+    snapshot: {
+      profile: Pick<SessionState["profile"], "sido" | "sigungu">;
+      budget: Pick<SessionState["budget"], "months" | "target_budget" | "total_limit">;
+      ontology_context: Pick<SessionState["ontology_context"], "is_pilot_2026_r1" | "is_pilot_beneficiary_r8">;
+      plan: (Pick<PlanOption, "name" | "total_cost" | "remaining_budget"> & {
+        items: Pick<PlanItem, "title" | "count" | "unit_label" | "unit_price">[];
+      }) | null;
+      policy_citations: PolicyCitation[];
+    };
     policy_checklist: ChecklistItem[];
   }>(`/plans/shared/${encodeURIComponent(shareCode)}`);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Info, RefreshCw, Sparkles } from "lucide-react";
 import { formatWon } from "../api/client";
 import { composePlans, getSession } from "../api/planable";
@@ -21,6 +21,7 @@ export const Step04PlansPage: React.FC = () => {
     showToast,
   } = usePlanStore();
 
+  const inFlight = useRef(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [steps, setSteps] = useState<ProgressStepItem[]>([
@@ -31,10 +32,10 @@ export const Step04PlansPage: React.FC = () => {
 
   const plans = session?.plans || [];
   const targetBudget =
-    session?.budget?.target_budget || session?.budget?.total_limit || 1_000_000;
+    session?.budget?.target_budget ?? session?.budget?.total_limit ?? 0;
 
   const runCompose = async () => {
-    if (!session) return;
+    if (!session || inFlight.current) return;
     const ids =
       selectedCandidateIds.length > 0
         ? selectedCandidateIds
@@ -44,6 +45,7 @@ export const Step04PlansPage: React.FC = () => {
       return;
     }
 
+    inFlight.current = true;
     setLoading(true);
     setErrorMsg(null);
     setSteps([
@@ -66,19 +68,22 @@ export const Step04PlansPage: React.FC = () => {
       setErrorMsg(err?.message || "계획 조합을 만드는 중 오류가 생겼어요.");
       showToast(err?.message || "조합 생성 실패");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    // Re-compose if plans are empty or selection changed compared to session
+    // Re-compose if plans are empty, selection changed, or budget changed since plans were built
     const prevSel = (session?.selected_candidate_ids || []).join(",");
     const curSel = selectedCandidateIds.join(",");
-    if (session && (plans.length === 0 || (curSel && curSel !== prevSel))) {
+    const planBudget = plans[0] ? plans[0].total_cost + plans[0].remaining_budget : 0;
+    const budgetChanged = plans.length > 0 && planBudget !== targetBudget;
+    if (session && (plans.length === 0 || budgetChanged || (curSel && curSel !== prevSel))) {
       runCompose();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.session_id]);
+  }, [session?.session_id, targetBudget]);
 
   const active = plans[activePlanIndex] || plans[0];
 
@@ -94,7 +99,7 @@ export const Step04PlansPage: React.FC = () => {
     <MobileShell
       stepNum={4}
       footer={
-        !loading &&
+        !loading && !errorMsg &&
         active && (
           <div className="flex gap-2">
             <button
@@ -120,7 +125,7 @@ export const Step04PlansPage: React.FC = () => {
         stepLabel="세부 계획 조합 비교"
         title="어울리는 조합을 비교해 보세요"
         subtitle="예산 안에서 3가지(균형·핵심중심·가볍게 60%) 조합을 만들어 드렸어요."
-        onBack={() => setStep("3")}
+        onBack={loading ? undefined : () => setStep("3")}
       />
 
       {loading ? (

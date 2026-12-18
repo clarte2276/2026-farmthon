@@ -78,8 +78,11 @@ def hydrate_agent_state(
     if chat_history:
         for m in chat_history:
             if m.step == "vision":
+                msg_id = f"vision_db_{m.id}" if m.id is not None else None
                 lc_messages.append(
-                    HumanMessage(content=m.content) if m.role == "user" else AIMessage(content=m.content)
+                    HumanMessage(content=m.content, id=msg_id)
+                    if m.role == "user"
+                    else AIMessage(content=m.content, id=msg_id)
                 )
 
     state: Dict[str, Any] = {
@@ -113,12 +116,20 @@ async def run_agent_stage(
 ) -> Dict[str, Any]:
     """Run the compiled LangGraph app asynchronously with LangSmith metadata."""
     graph = get_planable_graph()
-    input_state = hydrate_agent_state(sess, stage, chat_history=chat_history, extra=extra)
     config = build_runnable_config(
         session_id=sess.id,
         intent_stage=stage,
         sigungu_code=sess.sigungu_code or None,
         disability_code=sess.primary_disability or None,
+    )
+    # Only hydrate messages from DB when MemorySaver checkpoint has no history yet (prevents add_messages duplication)
+    existing = await graph.aget_state(config)
+    has_checkpoint_msgs = bool(existing and existing.values and existing.values.get("messages"))
+    input_state = hydrate_agent_state(
+        sess,
+        stage,
+        chat_history=None if has_checkpoint_msgs else chat_history,
+        extra=extra,
     )
     return await graph.ainvoke(input_state, config=config)
 

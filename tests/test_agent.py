@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from agent.config import build_runnable_config
+from agent.config import build_runnable_config, is_langsmith_enabled
 from agent.graph import build_planable_graph, get_graph_mermaid
-from agent.ontology_store import get_ontology_store
-from agent.tools import search_assistive_devices
+from agent.nodes.candidate_recommender import candidate_recommender_node, ontology_enricher_node
+from agent.nodes.plan_composer import plan_composer_node
+from agent.nodes.plan_modifier import plan_modifier_node
+from agent.ontology_store import get_ontology_store, normalize_disability_code
+from agent.state import CandidateItemSchema, CandidateListOutput, ComposedPlansOutput
+from agent.tools import calculate_personal_budget, search_assistive_devices
 
 
 def test_ontology_store_loads_real_data():
     store = get_ontology_store()
     st = store.stats()
+    assert st["total_individuals"] == 3181
+    assert st["total_edges"] == 3265
     assert st["regions"] == 269
     assert st["pilot_regions_r1"] == 38
+    assert st["high_livability_regions_r2"] == 75
+    assert st["moderate_gap_regions_r3"] == 25
     assert st["disabilities"] == 17
     assert st["coverage_gap_types_r7"] == 4
     assert st["devices"] == 1015
@@ -24,7 +32,10 @@ def test_ontology_store_loads_real_data():
     assert st["services"] == 801
     assert st["rules"] == 16
     assert st["poi_clusters"] == 1060
+    assert st["personas"] == 3
+    assert st["pilot_beneficiaries_r8"] == 2
     assert st["policy_chunks"] == 1628
+    assert store.schema_summary()
 
 
 def test_jeju_physical_low_income_r1_r4_r5_r6_r8_flow():
@@ -220,3 +231,173 @@ def test_mermaid_graph_export():
     assert "profile_validator" in mermaid
     assert "budget_guard" in mermaid
     assert "policy_grounder" in mermaid
+
+
+def test_disability_normalization_and_d99_devices():
+    assert normalize_disability_code("간") == "D09"
+    assert normalize_disability_code("간장애") == "D09"
+    assert normalize_disability_code("주간활동") != "D09"
+    d99 = search_assistive_devices("D99", income_bracket="basic_livelihood", limit=5)
+    assert d99["total_matched"] > 0
+
+
+def test_budget_guard_caps_infinite_loop():
+    """Even if composer perpetually overflows, route_budget_check terminates cleanly at retry_count == 2."""
+    calls = {"n": 0}
+
+    def always_overflow(_state):
+        calls["n"] += 1
+        bad = {
+            "name": "초과",
+            "strategy": "balanced",
+            "description": "overflow",
+            "tags": [],
+            "items": [
+                {
+                    "candidate_id": "act_cert",
+                    "title": "자격증 교육",
+                    "source_type": "activity",
+                    "unit_price": 500000,
+                    "count": 5,
+                    "unit_label": "수업",
+                    "ontology_badges": [],
+                }
+            ],
+            "expected_changes": [],
+        }
+        return {"plans": [bad, bad, bad], "active_plan_index": 0}
+
+    with patch("agent.graph.plan_composer_node", side_effect=always_overflow):
+        graph = build_planable_graph()
+        res = graph.invoke(
+            {
+                "session_id": "test-cap",
+                "stage": "compose_plans",
+                "budget": {"target_budget": 100000},
+                "budget_retry_count": 0,
+            },
+            config=build_runnable_config("test-cap", "compose_plans"),
+        )
+    assert calls["n"] == 2
+    assert res["budget_valid"] is False
+    assert res["budget_retry_count"] == 2
+
+
+def test_candidate_recommender_drops_hallucinated_ontology_items():
+    """LLM-fabricated assistive_device or welfare_service IDs must be rejected."""
+    base_state = {
+        "profile": {"primary_disability": "D01", "income_bracket": "basic_livelihood", "sigungu": "제주시"},
+        "vision_summary": {"keywords": ["바리스타", "커피"]},
+        "messages": [],
+    }
+    enriched = ontology_enricher_node(base_state)
+    state = {**base_state, **enriched}
+
+    fake_out = CandidateListOutput(
+        candidates=[
+            CandidateItemSchema(
+                id="act_cert", title="가짜 제목", category="활동", source_type="activity", description="가짜 지원", unit_price=0,
+            ),
+            CandidateItemSchema(
+                id="dev_masked_as_activity", title="가짜 기기", category="활동", source_type="activity", description="없는 기기", unit_price=0,
+            ),
+            CandidateItemSchema(
+                id="act_new", title="실습 모임", category="활동", source_type="activity", description="모의 활동", unit_price=100,
+                ontology_badges=["가짜 R5 배지"], policy_citation={"chunk_id": "fake"},
+            ),
+            CandidateItemSchema(
+                id="dev_HALLUCINATED_9999",
+                title="가짜 로봇 휠체어",
+                category="보조기기",
+                source_type="assistive_device",
+                description="없는 기기",
+                unit_price=100,
+                device_id="HALLUCINATED_9999",
+            ),
+            CandidateItemSchema(
+                id="svc_HALLUCINATED_8888",
+                title="가짜 복지서비스",
+                category="복지서비스",
+                source_type="welfare_service",
+                description="없는 서비스",
+                unit_price=0,
+                service_id="HALLUCINATED_8888",
+            ),
+        ]
+    )
+    mock_llm = MagicMock()
+    mock_llm.with_structured_output.return_value.invoke.return_value = fake_out
+
+    with (
+        patch("agent.nodes.candidate_recommender.has_valid_openrouter_key", return_value=True),
+        patch("agent.nodes.candidate_recommender.get_openrouter_llm", return_value=mock_llm),
+    ):
+        res = candidate_recommender_node(state)
+    candidates = {c["id"]: c for c in res["candidates"]}
+    assert "dev_HALLUCINATED_9999" not in candidates
+    assert "svc_HALLUCINATED_8888" not in candidates
+    assert "dev_masked_as_activity" not in candidates
+    assert candidates["act_cert"]["unit_price"] == 33500
+    assert candidates["act_cert"]["description"] != "가짜 지원"
+    assert candidates["act_new"]["ontology_badges"] == [] and candidates["act_new"]["policy_citation"] is None
+    assert len(candidates) >= 6
+
+
+def test_composer_only_uses_selected_items_and_enforces_light_cap():
+    selected = {"id": "chosen", "title": "선택 활동", "source_type": "activity", "unit_price": 100}
+    other = {**selected, "id": "other"}
+    item = {"candidate_id": "chosen", "title": "잘못된 이름", "source_type": "activity", "unit_price": 1, "count": 2}
+    mock_llm = MagicMock()
+    invoke = mock_llm.with_structured_output.return_value.invoke
+    state = {
+        "candidates": [selected, other],
+        "selected_candidate_ids": ["chosen"],
+        "budget": {"target_budget": 1_000},
+    }
+
+    with (
+        patch("agent.nodes.plan_composer.has_valid_openrouter_key", return_value=True),
+        patch("agent.nodes.plan_composer.get_openrouter_llm", return_value=mock_llm),
+    ):
+        for light_count in (2, 7):
+            invoke.return_value = ComposedPlansOutput(plans=[
+                {"name": "LLM", "strategy": strategy, "description": "", "items": [
+                    {**item, "count": light_count if strategy == "light" else 2}, item, {**item, "candidate_id": "other"},
+                ]}
+                for strategy in ("balanced", "focused", "light")
+            ])
+            plans = plan_composer_node(state)["plans"]
+            assert len(plans) == 3
+            for p in plans:
+                assert [(it["candidate_id"], it["title"], it["unit_price"]) for it in p["items"]] == [("chosen", "선택 활동", 100)]
+            assert plans[2]["total_cost"] <= 600
+            assert (plans[2]["name"] == "LLM") is (light_count == 2)
+
+
+def test_modifier_handles_quantities_ordinals_and_zero_budget():
+    state = {
+        "plans": [{"items": [{"title": "활동 A", "unit_price": 100}, {"title": "활동 B", "unit_price": 200}]}],
+        "current_counts": [1, 2],
+        "budget": {"target_budget": 0, "total_limit": 1_000},
+    }
+    result = plan_modifier_node({**state, "modification_request": "두 번째 항목을 10회로 바꿔줘"})
+    assert result["current_counts"] == [1, 10]
+    assert result["plans"][0]["last_changed_indices"] == [1]
+    result = plan_modifier_node({**state, "modification_request": "두 번 더 늘려줘"})
+    assert result["current_counts"] == [3, 2]
+    result = plan_modifier_node({
+        **state, "current_counts": [10**9, 10**9], "modification_request": "예산에 맞춰줘",
+    })
+    assert result["current_counts"] == [0, 0]
+    assert calculate_personal_budget(100, conversion_ratio=11, target_budget=0)["target_budget"] == 0
+
+
+def test_runnable_config_langsmith_metadata():
+    cfg = build_runnable_config("sess-123", "compose_plans", "50110", "D01")
+    assert cfg["configurable"]["thread_id"] == "sess-123"
+    assert cfg["run_name"] == "planable_compose_plans"
+    assert "planable" in cfg["tags"] and "compose_plans" in cfg["tags"] and "D01" in cfg["tags"]
+    assert cfg["metadata"]["session_id"] == "sess-123"
+    assert cfg["metadata"]["sigungu_code"] == "50110"
+    assert cfg["metadata"]["langsmith_project"]
+    assert cfg["metadata"]["langsmith_enabled"] == is_langsmith_enabled()

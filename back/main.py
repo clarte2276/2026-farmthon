@@ -38,8 +38,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list or ["*"],
-    allow_credentials=True,
+    allow_origins=settings.cors_origin_list or ["http://localhost:5173"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -79,8 +78,16 @@ async def health_check():
         "ontology": {
             "loaded": stats["total_individuals"] > 0,
             "total_individuals": stats["total_individuals"],
+            "total_edges": stats["total_edges"],
             "regions": stats["regions"],
             "pilot_regions_r1": stats["pilot_regions_r1"],
+            "high_livability_regions_r2": stats["high_livability_regions_r2"],
+            "moderate_gap_regions_r3": stats["moderate_gap_regions_r3"],
+            "inspection_devices_r4": stats["inspection_devices_r4"],
+            "low_income_zero_devices_r5": stats["low_income_zero_devices_r5"],
+            "high_cost_preapproval_r6": stats["high_cost_preapproval_r6"],
+            "coverage_gap_types_r7": stats["coverage_gap_types_r7"],
+            "pilot_beneficiaries_r8": stats["pilot_beneficiaries_r8"],
             "devices": stats["devices"],
             "services": stats["services"],
             "poi_clusters": stats["poi_clusters"],

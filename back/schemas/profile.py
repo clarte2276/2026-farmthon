@@ -23,9 +23,9 @@ class ProfileUpdateRequest(BaseModel):
 class VoucherSelectionItem(BaseModel):
     id: Literal["activity", "day", "after", "rehab"]
     selected: bool = True
-    option: str = ""                 # 예: "0"~"14"(활동지원 1~15구간), "기본형"/"확장형", "다형"~"마형", "manual"
-    mode: str = "ref"                # "ref" | "manual" | "unknown"
-    manual_amount: Optional[int] = None
+    option: str = Field(default="", max_length=20)
+    mode: Literal["ref", "manual", "unknown"] = "ref"
+    manual_amount: Optional[int] = Field(default=None, ge=0, le=999_999_999)
 
 
 class BudgetUpdateRequest(BaseModel):
@@ -33,7 +33,7 @@ class BudgetUpdateRequest(BaseModel):
     conversion_ratio: int = Field(default=20, ge=10, le=20)
     months: int = Field(default=6, ge=1, le=24)
     target_budget: Optional[int] = Field(default=None, ge=0)
-    target_pct: Optional[int] = Field(default=80, ge=10, le=100)
+    target_pct: Optional[int] = Field(default=None, ge=10, le=100)
 
 
 class SessionStateResponse(BaseModel):

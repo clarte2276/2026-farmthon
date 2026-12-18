@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Home } from "lucide-react";
-import { formatWon } from "../api/client";
+import { AlertTriangle, BookOpen, CheckCircle2, Home } from "lucide-react";
+import { ApiError, formatWon } from "../api/client";
 import { fetchSharedPlan } from "../api/planable";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
@@ -17,11 +17,14 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
   const query = useQuery({
     queryKey: ["shared-plan", shareCode],
     queryFn: () => fetchSharedPlan(shareCode),
+    retry: (failures, err) => !(err instanceof ApiError && [404, 410].includes(err.status)) && failures < 1,
+    staleTime: 0,
   });
 
   const snap = query.data?.snapshot;
   const plan = snap?.plan;
   const checklist = query.data?.policy_checklist || [];
+  const expired = query.error instanceof ApiError && query.error.status === 410;
 
   useEffect(() => {
     if (plan) {
@@ -48,8 +51,12 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
         <p className="text-sm text-muted text-center py-12">공유된 이용계획서를 불러오는 중이에요...</p>
       ) : query.isError || !plan ? (
         <div className="my-10 rounded-2xl border border-danger/30 bg-dangerBg p-5 text-center">
-          <p className="text-sm font-bold text-danger">공유된 이용계획서를 찾을 수 없어요.</p>
-          <p className="text-xs text-muted mt-1">공유 코드({shareCode})가 맞는지 확인해 주세요.</p>
+          <p className="text-sm font-bold text-danger">
+            {expired ? "공유 기간이 만료되었어요." : "공유된 이용계획서를 불러올 수 없어요."}
+          </p>
+          <p className="text-xs text-muted mt-1">
+            {expired ? "작성자에게 새 공유 링크를 요청해 주세요." : `공유 코드(${shareCode})와 연결 상태를 확인해 주세요.`}
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -77,7 +84,7 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
             <div className="mt-4 pt-3 border-t border-line space-y-2 text-xs">
               {(plan.items || [])
                 .filter((it: any) => it.count > 0)
-                .map((it: any, idx: number) => (
+                .map((it, idx) => (
                   <div key={idx} className="flex justify-between">
                     <span className="font-bold text-ink">
                       {it.title} ({it.count}
@@ -88,9 +95,20 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
                 ))}
             </div>
 
-            <div className="mt-3 pt-3 border-t border-line flex justify-between items-baseline">
-              <span className="text-xs text-muted">총 사용 예정</span>
-              <span className="text-base font-black text-pri">{formatWon(plan.total_cost)}</span>
+            <div className="mt-3 pt-3 border-t border-line space-y-1 text-xs">
+              <div className="flex justify-between items-baseline">
+                <span className="text-muted">총 사용 예정</span>
+                <span className="text-base font-black text-pri">{formatWon(plan.total_cost)}</span>
+              </div>
+              <div className="flex justify-between items-baseline">
+                <span className="text-muted">남은 예산</span>
+                <span className="font-extrabold text-trust">
+                  {formatWon(
+                    plan.remaining_budget ??
+                      ((snap.budget?.target_budget ?? snap.budget?.total_limit ?? 0) - plan.total_cost),
+                  )}
+                </span>
+              </div>
             </div>
             <p className="mt-3 text-[11px] text-muted text-center">※ 모의계획이며 실제 신청이 아닙니다.</p>
           </div>
@@ -113,6 +131,25 @@ export const SharedPlanPage: React.FC<SharedPlanPageProps> = ({ shareCode, onGoH
                   </div>
                 </div>
               ))}
+            </section>
+          )}
+
+          {Array.isArray(snap.policy_citations) && snap.policy_citations.length > 0 && (
+            <section className="rounded-2xl border border-line bg-canvas p-4">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-trust mb-2">
+                <BookOpen className="w-4 h-4" />
+                <span>참고 정책·지침 원문 출처 ({snap.policy_citations.length}건)</span>
+              </div>
+              <ul className="space-y-2 text-[11px] text-ink/85">
+                {snap.policy_citations.slice(0, 4).map((c, i) => (
+                  <li key={i} className="bg-white rounded-xl p-2.5 border border-line">
+                    <div className="font-bold text-ink">
+                      {c.program_name} (p.{c.page_num}) — {c.section_title}
+                    </div>
+                    <div className="text-muted mt-0.5 truncate">{c.source_file}</div>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
         </div>

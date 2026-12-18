@@ -62,7 +62,7 @@ def policy_grounder_node(state: PlanableAgentState) -> Dict[str, Any]:
 
         cand_id = it.get("candidate_id", "")
         dev = None
-        if cand_id.startswith("dev_"):
+        if it.get("source_type") == "assistive_device" and cand_id.startswith("dev_"):
             dev = store.devices_by_id.get(cand_id.replace("dev_", "", 1))
 
         if dev:
@@ -92,10 +92,19 @@ def policy_grounder_node(state: PlanableAgentState) -> Dict[str, Any]:
                     seen_rule_ids.add(rid)
                     matched_rules.append(store.rules[rid])
 
-    # Fallback NHIS benefit rules for disability type if none linked directly
-    if not matched_rules and dcode:
-        rules_res = get_nhis_benefit_rules(dcode)
-        matched_rules = (rules_res.get("rules") or [])[:3]
+    # Fallback NHIS benefit rules for primary + secondary disability types if none linked directly
+    if not matched_rules:
+        codes = [c for c in [dcode, *(normalize_disability_code(s) for s in (profile.get("secondary_disabilities") or []) if s)] if c]
+        for code in codes:
+            rules_res = get_nhis_benefit_rules(code)
+            for rule in rules_res.get("rules") or []:
+                if rule["rule_id"] not in seen_rule_ids:
+                    seen_rule_ids.add(rule["rule_id"])
+                    matched_rules.append(rule)
+                if len(matched_rules) >= 3:
+                    break
+            if len(matched_rules) >= 3:
+                break
 
     for rule in matched_rules[:3]:
         checklist.append({

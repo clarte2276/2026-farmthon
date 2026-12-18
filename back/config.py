@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
+from typing import ClassVar, List
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     backend_port: int = 8000
     database_url: str = f"sqlite+aiosqlite:///{(ROOT_DIR / 'back' / 'planable.db').as_posix()}"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
-    agent_rate_limit_per_min: int = 20
+    agent_rate_limit_per_min: ClassVar[int] = 20
 
     @property
     def cors_origin_list(self) -> List[str]:

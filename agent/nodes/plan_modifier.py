@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
 from agent.prompts import PLAN_MODIFIER_SYSTEM_PROMPT
 from agent.state import ModifiedPlanOutput, PlanableAgentState
+from agent.tools import get_target_budget
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ def _deterministic_modify(
     request: str,
     target_budget: int,
 ) -> ModifiedPlanOutput:
+    if not items:
+        return ModifiedPlanOutput(counts=[], changed_indices=[], explanation="조정할 항목이 없어요.")
     new_counts = list(counts)
     changed: List[int] = []
     req = (request or "").strip()
@@ -50,24 +53,22 @@ def _deterministic_modify(
     # Budget-fit command
     if any(k in req for k in ("예산에 맞", "예산 안", "초과 줄", "자동 조정")):
         total = sum(int(it["unit_price"]) * c for it, c in zip(items, new_counts))
-        while total > target_budget:
-            # Reduce the most expensive item with count > 0
-            cands = [(i, int(items[i]["unit_price"])) for i in range(len(items)) if new_counts[i] > 0 and items[i]["unit_price"] > 0]
-            if not cands:
+        for idx in sorted(range(len(items)), key=lambda i: int(items[i]["unit_price"]), reverse=True):
+            if total <= target_budget:
                 break
-            cands.sort(key=lambda x: x[1], reverse=True)
-            idx = cands[0][0]
-            new_counts[idx] -= 1
-            if idx not in changed:
+            unit = int(items[idx]["unit_price"])
+            if unit > 0 and new_counts[idx] > 0:
+                remove = min(new_counts[idx], (total - target_budget + unit - 1) // unit)
+                new_counts[idx] -= remove
+                total -= remove * unit
                 changed.append(idx)
-            total = sum(int(it["unit_price"]) * c for it, c in zip(items, new_counts))
         return ModifiedPlanOutput(
             counts=new_counts,
             changed_indices=changed,
             explanation="희망 예산 안에 들어오도록 단가가 높은 항목의 횟수를 자동으로 조정했어요.",
         )
 
-    # Find matching item by token overlap
+    # Find matching item by token overlap or Korean ordinal
     target_idx = 0
     best_score = 0
     for i, it in enumerate(items):
@@ -77,11 +78,24 @@ def _deterministic_modify(
             best_score = score
             target_idx = i
 
+    if best_score == 0:
+        ordinals = (r"첫\s*번째|첫째", r"두\s*번째|둘째", r"세\s*번째|셋째", r"네\s*번째|넷째")
+        for idx_val, marker in enumerate(ordinals[:len(items)]):
+            if re.search(marker, req):
+                target_idx = idx_val
+                break
+
     delta = _parse_delta(req)
-    if any(k in req for k in ("빼", "없애", "제외", "0회", "안 할")):
+    exact_match = re.search(r"(\d+)\s*(?:번|회|개|대)\s*(?:로|으로)", req)
+    if any(k in req for k in ("빼", "없애", "제외", "안 할")) or re.search(r"(?<!\d)0\s*회", req):
         new_counts[target_idx] = 0
         changed.append(target_idx)
         expl = f"'{items[target_idx]['title']}' 항목을 0회로 제외했어요."
+    elif exact_match and not any(k in req for k in ("더", "추가", "늘", "줄", "덜")):
+        old = new_counts[target_idx]
+        new_counts[target_idx] = max(0, int(exact_match.group(1)))
+        changed.append(target_idx)
+        expl = f"'{items[target_idx]['title']}'을(를) {old}회에서 {new_counts[target_idx]}회로 바꿨어요."
     elif any(k in req for k in ("줄", "덜", "적게", "감소", "낮")):
         old = new_counts[target_idx]
         new_counts[target_idx] = max(0, old - delta)
@@ -111,8 +125,7 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
         base_counts = [int(it.get("count", 0)) for it in items]
 
     req = (state.get("modification_request") or "").strip()
-    budget = state.get("budget") or {}
-    target_budget = int(budget.get("target_budget") or budget.get("total_limit") or 1_000_000)
+    target_budget = get_target_budget(state.get("budget") or {})
 
     result: ModifiedPlanOutput | None = None
     if has_valid_openrouter_key() and req:
@@ -131,11 +144,11 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
                     for i, it in enumerate(items)
                 ],
             }
-            cand_out: ModifiedPlanOutput = llm.invoke([
+            cand_out: ModifiedPlanOutput | None = llm.invoke([
                 SystemMessage(content=PLAN_MODIFIER_SYSTEM_PROMPT),
                 HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
             ])
-            if len(cand_out.counts) == len(items):
+            if cand_out is not None and len(cand_out.counts) == len(items):
                 result = cand_out
         except Exception as exc:
             logger.warning("OpenRouter plan_modifier fallback triggered: %s", exc)
@@ -143,10 +156,14 @@ def plan_modifier_node(state: PlanableAgentState) -> Dict[str, Any]:
     if result is None:
         result = _deterministic_modify(items, base_counts, req, target_budget)
 
+    actual_changed: List[int] = []
     for i, it in enumerate(items):
-        it["count"] = max(0, int(result.counts[i]))
+        updated_cnt = max(0, int(result.counts[i]))
+        if updated_cnt != base_counts[i]:
+            actual_changed.append(i)
+        it["count"] = updated_cnt
 
-    plan["last_changed_indices"] = result.changed_indices
+    plan["last_changed_indices"] = actual_changed
     plans[idx] = plan
 
     return {

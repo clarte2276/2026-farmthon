@@ -75,7 +75,8 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
             history_msgs: List[Any] = [
                 SystemMessage(content=f"{VISION_INTERVIEWER_SYSTEM_PROMPT}\n\n[이용자 맥락]\n{context_note}")
             ]
-            for m in (state.get("messages") or [])[-8:]:
+            prior_msgs = list(state.get("messages") or [])[-8:]
+            for m in prior_msgs:
                 if isinstance(m, (HumanMessage, AIMessage)):
                     history_msgs.append(m)
                 elif isinstance(m, dict):
@@ -86,20 +87,23 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
                         else AIMessage(content=m.get("content", ""))
                     )
             if user_text:
-                history_msgs.append(HumanMessage(content=user_text))
+                last_hist = history_msgs[-1] if len(history_msgs) > 1 else None
+                if not (isinstance(last_hist, HumanMessage) and last_hist.content.strip() == user_text):
+                    history_msgs.append(HumanMessage(content=user_text))
 
-            out: VisionTurnOutput = llm.invoke(history_msgs)
-            reply = out.reply.strip()
-            for kw in out.keywords:
-                if kw and kw not in keywords:
-                    keywords.append(kw)
-            for g in out.goals:
-                if g and g not in goals:
-                    goals.append(g)
-            for n in out.needs:
-                if n and n not in needs:
-                    needs.append(n)
-            ready = bool(out.ready_for_candidates or turn >= 4)
+            out: VisionTurnOutput | None = llm.invoke(history_msgs)
+            if out is not None:
+                reply = (out.reply or "").strip()
+                for kw in out.keywords:
+                    if kw and kw not in keywords:
+                        keywords.append(kw)
+                for g in out.goals:
+                    if g and g not in goals:
+                        goals.append(g)
+                for n in out.needs:
+                    if n and n not in needs:
+                        needs.append(n)
+                ready = bool(out.ready_for_candidates or turn >= 4)
         except Exception as exc:
             logger.warning("OpenRouter vision_interviewer fallback triggered: %s", exc)
 
@@ -124,7 +128,10 @@ def vision_interviewer_node(state: PlanableAgentState) -> Dict[str, Any]:
     }
 
     return {
-        "messages": [HumanMessage(content=user_text), AIMessage(content=reply)],
+        "messages": [
+            HumanMessage(content=user_text, id=f"vision_u_{turn}"),
+            AIMessage(content=reply, id=f"vision_a_{turn}"),
+        ],
         "vision_turn_count": turn,
         "vision_summary": new_summary,
         "assistant_reply": reply,

@@ -83,7 +83,8 @@ def profile_validator_node(state: PlanableAgentState) -> Dict[str, Any]:
 
     # 3. Pilot Region Beneficiary inference (R8)
     vouchers = budget.get("vouchers") or []
-    is_pilot_beneficiary_r8 = bool(is_pilot_r1 and (bool(vouchers) or bool(primary_code)))
+    has_selected_voucher = any(v.get("selected", True) for v in vouchers)
+    is_pilot_beneficiary_r8 = bool(is_pilot_r1 and (has_selected_voucher or bool(primary_code)))
     if is_pilot_beneficiary_r8:
         inferred_rules.append("PilotRegionBeneficiary (R8)")
 
@@ -119,6 +120,7 @@ def profile_validator_node(state: PlanableAgentState) -> Dict[str, Any]:
         "is_pilot_2026_r1": is_pilot_r1,
         "infra_gap_grade": infra_grade,
         "is_pilot_beneficiary_r8": is_pilot_beneficiary_r8,
+        "r8_has_voucher": has_selected_voucher,
         "poi_summary": poi_summary,
     })
 

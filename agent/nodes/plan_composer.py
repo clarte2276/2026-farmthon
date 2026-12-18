@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -12,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from agent.config import get_openrouter_llm, has_valid_openrouter_key
 from agent.prompts import PLAN_COMPOSER_SYSTEM_PROMPT
 from agent.state import ComposedPlansOutput, PlanableAgentState
+from agent.tools import get_target_budget
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +23,12 @@ def _plan_total_cost(plan: Dict[str, Any]) -> int:
 
 
 def _deterministic_compose(selected: List[Dict[str, Any]], target_budget: int) -> List[Dict[str, Any]]:
+    if not selected:
+        return []
     n = len(selected)
 
-    def make_plan(name: str, strategy: str, desc: str, weights: List[float], fill_ratio: float) -> Dict[str, Any]:
-        cap = max(0, int(target_budget * fill_ratio))
+    def make_plan(name: str, strategy: str, desc: str, weights: List[float], fill_pct: int) -> Dict[str, Any]:
+        cap = target_budget * fill_pct // 100
         paid_indices = [i for i, c in enumerate(selected) if int(c.get("unit_price", 0)) > 0]
         paid_w_sum = sum(weights[i] for i in paid_indices) or 1.0
 
@@ -41,9 +45,8 @@ def _deterministic_compose(selected: List[Dict[str, Any]], target_budget: int) -
                 cnt = max(0, math.floor(alloc / unit))
                 if cnt == 0 and used + unit <= cap:
                     cnt = 1
-            # Strictly enforce cap
-            while cnt > 0 and (used + cnt * unit) > cap:
-                cnt -= 1
+            if unit > 0:
+                cnt = min(cnt, (cap - used) // unit)
             used += cnt * unit
             items.append({
                 "candidate_id": cand["id"],
@@ -61,11 +64,11 @@ def _deterministic_compose(selected: List[Dict[str, Any]], target_budget: int) -
             unit = int(cand.get("unit_price", 0))
             if cand.get("source_type") == "assistive_device" or unit <= 0:
                 continue
-            while used + unit <= cap:
-                items[idx]["count"] += 1
-                used += unit
-                if strategy == "light":
-                    break
+            extra = (cap - used) // unit
+            if strategy == "light":
+                extra = min(1, extra)
+            items[idx]["count"] += extra
+            used += extra * unit
 
         tags = list(dict.fromkeys(c.get("category", "활동") for c in selected))[:3]
         gains = [c.get("expected_gain") or f"{c['title']}으로 일상에 활력을 더해요." for c in selected[:2]]
@@ -91,21 +94,21 @@ def _deterministic_compose(selected: List[Dict[str, Any]], target_budget: int) -
             "balanced",
             f"고른 항목 {n}가지를 비슷한 비중으로 알차게 담았어요.",
             eq,
-            0.92,
+            92,
         ),
         make_plan(
             f"{first_title} 중심",
             "focused",
             f"{first_title}에 예산을 집중하고 나머지를 든든히 곁들였어요.",
             focus,
-            0.92,
+            92,
         ),
         make_plan(
             "가볍게 시작하기",
             "light",
             "희망 예산의 60% 이내만 사용해 여유 예산을 넉넉히 남겨요.",
             eq,
-            0.60,
+            60,
         ),
     ]
 
@@ -115,12 +118,12 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
     candidates = state.get("candidates") or []
     selected_ids = state.get("selected_candidate_ids") or []
     cand_by_id = {c["id"]: c for c in candidates}
-    selected = [cand_by_id[cid] for cid in selected_ids if cid in cand_by_id]
-    if not selected:
+    selected = [cand_by_id[cid] for cid in dict.fromkeys(selected_ids) if cid in cand_by_id]
+    if not selected_ids:
         selected = candidates[:3]
+    selected_by_id = {c["id"]: c for c in selected}
 
-    budget = state.get("budget") or {}
-    target_budget = int(budget.get("target_budget") or budget.get("total_limit") or 1_000_000)
+    target_budget = get_target_budget(state.get("budget") or {})
     retry = int(state.get("budget_retry_count") or 0)
 
     plans: List[Dict[str, Any]] = []
@@ -147,18 +150,31 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
                     for c in selected
                 ],
             }
-            out: ComposedPlansOutput = llm.invoke([
+            out: ComposedPlansOutput | None = llm.invoke([
                 SystemMessage(content=PLAN_COMPOSER_SYSTEM_PROMPT),
                 HumanMessage(content=json.dumps(prompt_payload, ensure_ascii=False)),
             ])
-            for p in out.plans:
+            for p in (out.plans if out is not None else []):
                 pd = p.model_dump()
-                # Lock unit_price & ontology_badges to verified candidates
+                # Strictly anchor items to verified selected candidates (0% fabricated items/prices)
+                verified_items = []
+                seen_ids = set()
                 for it in pd["items"]:
-                    orig = cand_by_id.get(it["candidate_id"])
-                    if orig:
-                        it["unit_price"] = int(orig["unit_price"])
-                        it["ontology_badges"] = list(orig.get("ontology_badges") or [])
+                    cid = it["candidate_id"]
+                    orig = selected_by_id.get(cid)
+                    if not orig or cid in seen_ids:
+                        continue
+                    seen_ids.add(cid)
+                    it["title"] = orig["title"]
+                    it["source_type"] = orig["source_type"]
+                    it["unit_price"] = int(orig["unit_price"])
+                    it["unit_label"] = orig.get("unit_label", "회")
+                    it["ontology_badges"] = list(orig.get("ontology_badges") or [])
+                    it["count"] = max(0, int(it.get("count", 0)))
+                    verified_items.append(it)
+                if not verified_items:
+                    continue
+                pd["items"] = verified_items
                 cost = _plan_total_cost(pd)
                 pd["total_cost"] = cost
                 pd["remaining_budget"] = target_budget - cost
@@ -167,7 +183,12 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("OpenRouter plan_composer fallback triggered: %s", exc)
 
-    if len(plans) != 3 or (retry > 0 and any(_plan_total_cost(p) > target_budget for p in plans)):
+    if (
+        len(plans) != 3
+        or {p["strategy"] for p in plans} != {"balanced", "focused", "light"}
+        or any(p["strategy"] == "light" and p["total_cost"] > target_budget * 60 // 100 for p in plans)
+        or (retry > 0 and any(p["total_cost"] > target_budget for p in plans))
+    ):
         plans = _deterministic_compose(selected, target_budget)
 
     return {
@@ -179,9 +200,8 @@ def plan_composer_node(state: PlanableAgentState) -> Dict[str, Any]:
 
 def budget_guard_node(state: PlanableAgentState) -> Dict[str, Any]:
     """Verify all plans (or active plan in modify_plan) stay within target_budget."""
-    budget = state.get("budget") or {}
-    target_budget = int(budget.get("target_budget") or budget.get("total_limit") or 1_000_000)
-    plans = list(state.get("plans") or [])
+    target_budget = get_target_budget(state.get("budget") or {})
+    plans = copy.deepcopy(state.get("plans") or [])
     stage = state.get("stage", "compose_plans")
     retry = int(state.get("budget_retry_count") or 0)
     warnings = [w for w in (state.get("warnings") or []) if w.get("code") != "BUDGET_EXCEEDED"]

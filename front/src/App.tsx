@@ -21,6 +21,17 @@ export const App: React.FC = () => {
   const { step, bootstrapping, session, initSession } = usePlanStore();
 
   useEffect(() => {
+    const title = import.meta.env.VITE_APP_TITLE;
+    if (title) document.title = title;
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setShareCode(parseShareCode());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
     if (!shareCode) {
       initSession();
     }

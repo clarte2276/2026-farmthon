@@ -56,7 +56,7 @@ export const Step02VisionChatPage: React.FC = () => {
           accumulated += data.token;
           setStreamingReply(accumulated);
         } else if (event === "state" && data) {
-          setTurnCount(data.turn_count ?? turnCount + 1);
+          setTurnCount((prev) => data.turn_count ?? prev + 1);
           setReady(Boolean(data.ready_for_candidates || (data.turn_count ?? 0) >= 3));
         }
       });
@@ -65,13 +65,27 @@ export const Step02VisionChatPage: React.FC = () => {
         ...prev,
         { step: "vision", role: "assistant", content: accumulated || "이야기를 잘 들었어요!" },
       ]);
-      setStreamingReply("");
 
-      const refreshed = await getSession(session.session_id);
-      setSession(refreshed);
+      const refreshed = await getSession(session.session_id).catch(() => null);
+      if (refreshed) setSession(refreshed);
     } catch (err: any) {
+      // A lost stream can still have a complete turn saved on the server.
+      const refreshed = await getSession(session.session_id).catch(() => null);
+      const savedTurn = refreshed?.vision_summary.turn_count ?? 0;
+      if (refreshed && savedTurn > turnCount) {
+        setSession(refreshed);
+        setMessages(refreshed.chat_messages.filter((m) => m.step === "vision"));
+        setTurnCount(savedTurn);
+        setReady(Boolean(refreshed.vision_summary.ready_for_candidates));
+      } else {
+        setMessages((prev) => prev.slice(0, -1));
+        setInput(msg);
+        setTurnCount(turnCount);
+        setReady(ready);
+      }
       showToast(err?.message || "대화 중 연결이 끊겼어요. 다시 시도해 주세요.");
     } finally {
+      setStreamingReply("");
       setSending(false);
     }
   };
@@ -152,7 +166,7 @@ export const Step02VisionChatPage: React.FC = () => {
         stepLabel="비전 이야기"
         title="어떤 모습을 꿈꾸고 계세요?"
         subtitle="나눈 이야기를 바탕으로 온톨로지 보조기기·복지서비스·활동 후보를 찾아드려요."
-        onBack={() => setStep("1b")}
+        onBack={sending ? undefined : () => setStep("1b")}
       />
 
       {/* Compact budget sticky summary */}
@@ -160,7 +174,7 @@ export const Step02VisionChatPage: React.FC = () => {
         <div>
           <span className="text-muted">{budget.months || 6}개월 희망 예산</span>
           <span className="ml-1.5 font-extrabold text-pri">
-            {formatWon(budget.target_budget || budget.total_limit || 0)}
+            {formatWon(budget.target_budget ?? budget.total_limit ?? 0)}
           </span>
         </div>
         <div className="text-muted">

@@ -85,6 +85,15 @@ class VisionTurnOutput(BaseModel):
     ready_for_candidates: bool = Field(default=False, description="활동 후보 찾기로 넘어갈 준비가 되었는지 여부")
 
 
+class PolicyCitationSchema(BaseModel):
+    chunk_id: Optional[str] = None
+    program_name: Optional[str] = None
+    source_file: Optional[str] = None
+    page_num: Optional[str] = None
+    section_title: Optional[str] = None
+    excerpt: Optional[str] = None
+
+
 class CandidateItemSchema(BaseModel):
     id: str
     title: str
@@ -99,7 +108,7 @@ class CandidateItemSchema(BaseModel):
     ontology_badges: List[str] = Field(default_factory=list)
     device_id: Optional[str] = None
     service_id: Optional[str] = None
-    policy_citation: Optional[Dict[str, Any]] = None
+    policy_citation: Optional[PolicyCitationSchema] = None
 
 
 class CandidateListOutput(BaseModel):

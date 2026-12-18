@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   BookOpen,
@@ -11,16 +12,25 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { formatWon } from "../api/client";
+import { fetchDisabilities } from "../api/meta";
 import { fetchExportText } from "../api/planable";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
 import { usePlanStore } from "../store/usePlanStore";
 
+const VOUCHER_SHORT_NAMES: Record<string, string> = {
+  activity: "활동지원",
+  day: "주간활동",
+  after: "방과후활동",
+  rehab: "발달재활",
+};
+
 export const Step06FinalPlanPage: React.FC = () => {
   const { session, activePlanIndex, setStep, resetSession, setTtsText, showToast } = usePlanStore();
   const [exportText, setExportText] = useState("");
   const [showFallbackCopy, setShowFallbackCopy] = useState(false);
+  const disabilitiesQuery = useQuery({ queryKey: ["meta-disabilities"], queryFn: fetchDisabilities });
 
   const plan = session?.plans[activePlanIndex] || session?.plans[0];
   const prof = session?.profile;
@@ -29,13 +39,36 @@ export const Step06FinalPlanPage: React.FC = () => {
   const checklist = session?.policy_checklist || [];
   const citations = session?.policy_citations || [];
 
+  const disabilityDisplay = useMemo(() => {
+    const map = new Map((disabilitiesQuery.data?.disabilities || []).map((d) => [d.code, d.korean_name]));
+    const codes = [prof?.primary_disability, ...(prof?.secondary_disabilities || [])].filter(Boolean) as string[];
+    if (codes.length === 0) return "미입력";
+    return codes.map((c) => map.get(c) || c).join(", ");
+  }, [disabilitiesQuery.data, prof?.primary_disability, prof?.secondary_disabilities]);
+
+  const voucherDisplay = useMemo(() => {
+    const selected = (budget.vouchers || []).filter((v) => v.selected !== false);
+    if (selected.length === 0) return "미선택";
+    return selected
+      .map((v) => {
+        const label = VOUCHER_SHORT_NAMES[v.id] || v.id;
+        if (v.mode === "manual" || v.option === "manual") return `${label} 직접 입력`;
+        if (v.mode === "unknown") return `${label} 금액 미확인`;
+        if (v.id === "activity" && /^\d+$/.test(v.option || "")) {
+          return `${label} ${Number(v.option) + 1}구간`;
+        }
+        return `${label} ${v.option || "월 66시간"}`.trim();
+      })
+      .join(", ");
+  }, [budget.vouchers]);
+
   useEffect(() => {
     if (session?.session_id) {
       fetchExportText(session.session_id)
         .then((res) => setExportText(res.text))
         .catch(() => {});
     }
-  }, [session?.session_id]);
+  }, [session?.session_id, activePlanIndex, plan?.total_cost]);
 
   useEffect(() => {
     if (plan) {
@@ -45,13 +78,16 @@ export const Step06FinalPlanPage: React.FC = () => {
     }
   }, [plan, setTtsText]);
 
-  const handleCopyShare = async () => {
+  const fullShareText = useMemo(() => {
     const shareUrl = session?.share_code
       ? `${window.location.origin}/shared/${session.share_code}`
       : "";
-    const textToCopy = shareUrl ? `${exportText}\n\n공유 링크: ${shareUrl}` : exportText;
+    return shareUrl ? `${exportText}\n\n공유 링크: ${shareUrl}` : exportText;
+  }, [exportText, session?.share_code]);
+
+  const handleCopyShare = async () => {
     try {
-      await navigator.clipboard.writeText(textToCopy);
+      await navigator.clipboard.writeText(fullShareText);
       showToast("카카오톡·메신저에 붙여넣을 수 있도록 복사했어요!");
     } catch {
       setShowFallbackCopy(true);
@@ -60,7 +96,7 @@ export const Step06FinalPlanPage: React.FC = () => {
 
   const handleEmailShare = () => {
     const subject = encodeURIComponent("플랜에이블 개인예산 모의 이용계획서");
-    const body = encodeURIComponent(exportText);
+    const body = encodeURIComponent(fullShareText);
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
@@ -72,8 +108,8 @@ export const Step06FinalPlanPage: React.FC = () => {
     );
   }
 
-  const today = new Date().toLocaleDateString("ko-KR");
-  const targetBudget = budget.target_budget || budget.total_limit || 0;
+  const today = new Date().toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" });
+  const targetBudget = budget.target_budget ?? budget.total_limit ?? 0;
 
   return (
     <MobileShell
@@ -103,6 +139,9 @@ export const Step06FinalPlanPage: React.FC = () => {
               <Printer className="w-3.5 h-3.5 text-trust" /> 인쇄/PDF
             </button>
           </div>
+          <p className="text-[11px] text-muted">
+            이메일·카톡에는 장애유형 등이 담긴 요약이 포함돼요. 링크는 받은 사람이 볼 수 있어요.
+          </p>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -157,7 +196,7 @@ export const Step06FinalPlanPage: React.FC = () => {
           <div>
             <dt className="text-muted text-[11px]">등록 장애</dt>
             <dd className="font-bold text-ink">
-              {prof?.primary_disability} ({prof?.severity})
+              {disabilityDisplay} ({prof?.severity})
             </dd>
           </div>
           <div>
@@ -165,6 +204,10 @@ export const Step06FinalPlanPage: React.FC = () => {
             <dd className="font-bold text-ink">
               {budget.months || 6}개월 · {budget.conversion_ratio || 20}%
             </dd>
+          </div>
+          <div className="col-span-2">
+            <dt className="text-muted text-[11px]">이용 바우처</dt>
+            <dd className="font-bold text-ink">{voucherDisplay}</dd>
           </div>
         </dl>
 
@@ -295,7 +338,7 @@ export const Step06FinalPlanPage: React.FC = () => {
           <textarea
             readOnly
             rows={6}
-            value={exportText}
+            value={fullShareText}
             className="w-full rounded-xl border border-line bg-white p-2 text-xs text-ink"
           />
         </div>

@@ -31,11 +31,15 @@ DISABILITY_ALIASES: Dict[str, str] = {
 
 
 def normalize_disability_code(query: str) -> str:
-    q = (query or "").strip().upper()
+    raw = (query or "").strip()
+    q = raw.upper()
     if re.match(r"^D\d{2}$", q):
         return q
-    for k, v in DISABILITY_ALIASES.items():
-        if k in (query or ""):
+    if raw in DISABILITY_ALIASES:
+        return DISABILITY_ALIASES[raw]
+    # Match longest alias first and skip 1-char aliases on substring scan to avoid false positives (e.g., '간' in '주간활동')
+    for k, v in sorted(DISABILITY_ALIASES.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if len(k) >= 2 and k in raw:
             return v
     return q
 
@@ -68,6 +72,7 @@ class PlanableOntologyStore:
         self.services_by_id: Dict[str, Dict[str, Any]] = {}
         self.rules: Dict[str, Dict[str, Any]] = {}
         self.poi_clusters: Dict[str, Dict[str, Any]] = {}
+        self.personas: Dict[str, Dict[str, Any]] = {}
         self.policy_chunks: List[Dict[str, Any]] = []
         self.schema_text: str = ""
 
@@ -222,6 +227,24 @@ class PlanableOntologyStore:
                     "inspection_detail": get_str("inspectionDetailKo"),
                     "disability_codes": dcodes,
                 }
+            elif cls_name == "BeneficiaryPersona":
+                region_refs = get_refs("residesIn")
+                dis_refs = get_refs("hasDisability")
+                sigungu_code = region_refs[0].replace("Region_ID_", "") if region_refs else ""
+                dcodes = [d.replace("Disability_", "") for d in dis_refs]
+                self.personas[iri_id] = {
+                    "id": iri_id,
+                    "korean_name": ko,
+                    "sigungu_code": sigungu_code,
+                    "region_refs": region_refs,
+                    "disability_codes": dcodes,
+                    "income_bracket": get_str("incomeBracket"),
+                }
+
+        # Resolve R8 (PilotRegionBeneficiary) on parsed personas once all regions are loaded
+        for p in self.personas.values():
+            reg = self.regions.get(p["sigungu_code"])
+            p["inferred_pilot_region_beneficiary"] = bool(reg and reg.get("is_personal_budget_pilot_2026"))
 
     def _load_policy_chunks(self, policy_path: Path) -> None:
         if not policy_path.exists():
@@ -232,10 +255,32 @@ class PlanableOntologyStore:
                 if line:
                     self.policy_chunks.append(json.loads(line))
 
+    def schema_summary(self) -> str:
+        """Concise TBox domain summary extracted from final_ontology_schema.ttl for LLM prompts."""
+        if not self.schema_text:
+            return ""
+        return (
+            "OWL2 Classes: Region(269), DisabilityType(17), AssistiveDevice(1015: MOHWGrant/KEADWork/NHISInsured), "
+            "WelfareService(801), BenefitRule(16), AccessibilityPOICluster(1060), BeneficiaryPersona(3). "
+            "HermiT Rules: R1 PersonalBudgetPilotRegion(38), R2 HighLivabilityRegion(A,75), R3 ModerateGapRegion(C,25), "
+            "R4 InspectionRequiredDevice(348), R5 LowIncomeZeroCopayDevice(1015), R6 HighCostPreApprovalDevice(274), "
+            "R7 CoverageGapDisabilityType(D03/D05/D13/D14), R8 PilotRegionBeneficiary."
+        )
+
     def stats(self) -> Dict[str, int]:
+        total_edges = (
+            sum(len(r["poi_cluster_ids"]) for r in self.regions.values())
+            + sum(len(d["eligible_disability_codes"]) for d in self.devices)
+            + sum(len(d["rule_ids"]) for d in self.devices)
+            + sum(len(s["disability_codes"]) for s in self.services)
+            + sum(len(r["disability_codes"]) for r in self.rules.values())
+            + sum(len(p["region_refs"]) + len(p["disability_codes"]) for p in self.personas.values())
+        )
         return {
             "regions": len(self.regions),
             "pilot_regions_r1": sum(1 for r in self.regions.values() if r["is_personal_budget_pilot_2026"]),
+            "high_livability_regions_r2": sum(1 for r in self.regions.values() if r["infra_gap_grade"] == "A_Excellent"),
+            "moderate_gap_regions_r3": sum(1 for r in self.regions.values() if r["infra_gap_grade"] == "C_Moderate"),
             "disabilities": len(self.disabilities),
             "coverage_gap_types_r7": sum(1 for d in self.disabilities.values() if d["is_nhis_coverage_gap"]),
             "devices": len(self.devices),
@@ -245,7 +290,10 @@ class PlanableOntologyStore:
             "services": len(self.services),
             "rules": len(self.rules),
             "poi_clusters": len(self.poi_clusters),
+            "personas": len(self.personas),
+            "pilot_beneficiaries_r8": sum(1 for p in self.personas.values() if p.get("inferred_pilot_region_beneficiary")),
             "policy_chunks": len(self.policy_chunks),
+            "total_edges": total_edges,
             "total_individuals": (
                 len(self.regions)
                 + len(self.disabilities)
@@ -253,6 +301,7 @@ class PlanableOntologyStore:
                 + len(self.services)
                 + len(self.rules)
                 + len(self.poi_clusters)
+                + len(self.personas)
             ),
         }
 
