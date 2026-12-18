@@ -22,6 +22,7 @@ from back.routers import agent as agent_router
 from back.routers import meta as meta_router
 from back.routers import plans as plans_router
 from back.routers import sessions as sessions_router
+from back.routers import demo as demo_router
 
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,8 @@ app.include_router(meta_router.router)
 app.include_router(sessions_router.router)
 app.include_router(agent_router.router)
 app.include_router(plans_router.router)
+if not settings.production:
+    app.include_router(demo_router.router)
 
 
 @app.get("/health", tags=["system"])

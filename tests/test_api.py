@@ -183,6 +183,54 @@ async def test_full_six_step_api_flow_with_sse_and_budget_guard(client: AsyncCli
     assert len(fin_ok.json()["policy_checklist"]) >= 1
     assert len(fin_ok.json()["policy_citations"]) >= 1
 
+    # The local monitor records real chain callbacks across the entire app flow.
+    feed = (await client.get("/api/v1/demo/trace")).json()
+    events = feed["events"]
+    assert feed["scope"] and feed["cursor"] == len(events)
+    assert {e["stage"] for e in events if e["kind"] == "run_end"} >= {
+        "validate_profile", "vision_chat", "recommend_candidates", "compose_plans",
+        "modify_plan", "finalize_plan",
+    }
+    completed = {e["node"]: e for e in events if e["kind"] == "node_end"}
+    assert set(completed) >= {"supervisor", "profile_validator", "vision_interviewer", "ontology_enricher",
+        "candidate_recommender", "candidate_reviewer", "recommendation_supervisor", "plan_composer",
+        "plan_modifier", "budget_guard", "policy_grounder"}
+    assert completed["ontology_enricher"]["details"]["devices_found"] > 0
+    assert completed["ontology_enricher"]["details"]["assistive_devices"]
+    assert completed["ontology_enricher"]["details"]["welfare_services"]
+    assert completed["ontology_enricher"]["handoff_to"] == "candidate_recommender"
+    pv_onto = completed["profile_validator"]["ontology"]
+    assert [s["id"] for s in pv_onto["steps"]] == ["region", "poi", "disability"]
+    assert {"R1", "R7", "R8"} <= {r["code"] for r in pv_onto["triggered_rules"]}
+    assert pv_onto["steps"][0]["items"] and pv_onto["steps"][1]["items"] and pv_onto["steps"][2]["items"]
+    oe_onto = completed["ontology_enricher"]["ontology"]
+    assert [s["id"] for s in oe_onto["steps"]] == ["device", "service", "rule", "rag"]
+    assert oe_onto["steps"][0]["items"] and oe_onto["steps"][1]["items"] and oe_onto["steps"][3]["items"]
+    assert completed["candidate_recommender"]["ontology"]["steps"][0]["id"] == "grounding"
+    assert [s["id"] for s in completed["policy_grounder"]["ontology"]["steps"]] == ["rule", "rag"]
+    assert completed["candidate_recommender"]["details"]["candidate_titles"]
+    assert completed["budget_guard"]["details"]["target_budget"] > 0
+    assert all("messages" not in e and "inputs" not in e and "outputs" not in e for e in events)
+    trace_blob = json.dumps(events, ensure_ascii=False)
+    assert "1998-05-10" not in trace_blob and "제주장애인종합복지관" not in trace_blob and "source_file" not in trace_blob
+    assert all(e["duration_ms"] >= 0 for e in events if "duration_ms" in e)
+    assert len({e["run_id"] for e in events if e["kind"] == "run_start"}) >= 6
+    empty = (await client.get("/api/v1/demo/trace", params={"after": feed["cursor"], "scope": feed["scope"]})).json()
+    assert empty["events"] == []
+    graph = (await client.get("/api/v1/demo/graph")).json()
+    assert {"source": "ontology_enricher", "target": "candidate_recommender", "conditional": False} in graph["edges"]
+    assert graph["ontology_stats"]["total_individuals"] == 3181
+    assert graph["ontology_stats"]["policy_chunks"] == 1628
+    assert graph["ontology_stats"]["nhis_devices"] == 473
+    assert graph["ontology_stats"]["kead_devices"] == 452
+    assert graph["ontology_stats"]["mohw_devices"] == 90
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        other_feed = (await other.get("/api/v1/demo/trace", params={"scope": feed["scope"]})).json()
+        assert other_feed["events"] == [] and not other_feed["scope"]
+        await other.post("/api/v1/sessions")
+        other_feed = (await other.get("/api/v1/demo/trace", params={"scope": feed["scope"]})).json()
+        assert other_feed["events"] == [] and other_feed["scope"] != feed["scope"]
+
     # 10. Shared plan & Export text
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as reader:
         shared = await reader.get(f"/api/v1/plans/shared/{share_code}")

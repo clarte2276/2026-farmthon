@@ -13,10 +13,16 @@ const queryClient = new QueryClient({
   },
 });
 
+// This separate page observes the same browser session without initializing or
+// resetting it. It is deliberately not available in the production build.
+const DemoTrace = import.meta.env.DEV && window.location.pathname === "/demo/trace"
+  ? React.lazy(() => import("./demo/DemoTracePage").then(m => ({ default: m.DemoTracePage })))
+  : null;
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      {DemoTrace ? <React.Suspense fallback={null}><DemoTrace /></React.Suspense> : <App />}
     </QueryClientProvider>
   </React.StrictMode>,
 );

@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from typing import Any, Deque, Dict, List
+from uuid import uuid4
 
 from fastapi import HTTPException, status
 from langchain_core.messages import AIMessage, HumanMessage
@@ -15,6 +16,7 @@ from agent.config import build_runnable_config
 from agent.graph import get_planable_graph
 from back.config import settings
 from back.models.session import ChatMessage, PlanSession, loads_json
+from back.services.demo_trace import DemoTraceCallback
 
 # Optional, bounded single-worker limiter. A value of zero disables it.
 _RATE_BUCKETS: OrderedDict[str, Deque[float]] = OrderedDict()
@@ -116,12 +118,17 @@ def hydrate_agent_state(
 
 
 def _stage_config(sess: PlanSession, stage: str) -> Dict[str, Any]:
-    return build_runnable_config(
+    config = build_runnable_config(
         session_id=sess.id,
         intent_stage=stage,
         sigungu_code=sess.sigungu_code or None,
         disability_code=sess.primary_disability or None,
     )
+    if not settings.production:
+        run_id = uuid4()
+        config["run_id"] = run_id
+        config["callbacks"] = [DemoTraceCallback(sess.id, stage, run_id)]
+    return config
 
 
 async def run_agent_stage(
