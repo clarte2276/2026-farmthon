@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>2026 FARMing-thon 최종발표자료</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@600&display=swap">
+<style>
+/* 원본 PPT: 1920x1080, 포인트색 #2D6019, 강조 배경 #456538, 폰트 Pretendard */
+:root{--g:#2D6019;--g2:#456538;--ink:#000;--num:#3c3c3c}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#111;overflow:hidden}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:0 0}
+.s{position:absolute;inset:0;background:#fff;overflow:hidden;display:none;font-family:Pretendard,Arial,sans-serif;color:var(--ink)}
+.s.on{display:block}
+.s *{position:absolute;white-space:nowrap;line-height:1.2}
+.t{font-weight:700;font-size:80px;left:94px;top:95px;height:107px;display:flex;align-items:center}
+.pg{left:1491px;top:70px;width:345px;text-align:right;font-size:32px}
+.foot{left:0;top:1020px;width:1920px;height:61px;background:var(--g)}
+.ft{left:1564px;top:1026px;font-weight:700;font-size:32px;color:#fff;height:48px;display:flex;align-items:center}
+.sub{left:94px;font-size:42.7px}
+.row{left:204px;width:1512px;height:0;display:flex;align-items:center}
+.row>*{position:static;display:block}
+.num{font-family:Oswald,"Bebas Neue","Arial Narrow",Impact,sans-serif;font-weight:600;font-size:130px;letter-spacing:10px;color:var(--num);width:300px;text-align:center}
+.lbl{font-size:48px;width:330px;text-align:center}
+.desc{font-size:37.3px;flex:1;white-space:normal;line-height:1.4;padding-left:60px}
+.line{left:204px;width:1512px;height:4px;background:#d0d0d0}
+.hint{position:fixed;right:12px;bottom:8px;color:#888;font:12px Pretendard,sans-serif}
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- 1. 표지 -->
+<section class="s on">
+  <div class="t" style="width:1397px;font-size:56px">온토리: 온톨로지 기반 장애인 개인예산 이용계획 시뮬레이터</div>
+  <div class="pg">1 / 10</div>
+  <div class="sub" style="top:215px;font-size:28px;font-weight:700">보건복지부형 장애인개인예산제 예산계획 수립 시 이용자의 욕구에 맞는 서비스 조합 추천방안 제시 시뮬레이션 AI ‘플랜에이블(Plan-Able)’</div>
+  <div style="left:94px;top:291px;width:985px;height:3px;background:var(--g)"></div>
+  <div class="sub" style="top:320px;font-size:30.7px;font-weight:700">(5조) 한울</div>
+  <div class="sub" style="top:320px;left:352px;font-size:30.7px">김성현 이가연 장은재 조명기</div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+
+<!-- 2. 목차 -->
+<section class="s">
+  <div class="t">목차</div>
+  <div class="pg">2 / 10</div>
+  <div class="line" style="top:458px"></div>
+  <div class="line" style="top:695px"></div>
+  <div class="row" style="top:340px"><b class="num">01</b><b class="lbl">문제 정의</b><span class="desc">주제를 바탕으로 해결하려는 사회 문제를 정의하고, 아이디어를 구체화합니다.</span></div>
+  <div class="row" style="top:577px"><b class="num">02</b><b class="lbl">구현 상세</b><span class="desc">구현 내용과 특장점에 대해 상세히 설명하고, 시연합니다.</span></div>
+  <div class="row" style="top:814px"><b class="num">03</b><b class="lbl">기대 효과</b><span class="desc">구현의 사회적 기대효과에 대해 설명합니다.</span></div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+
+<!-- 3~5. 본문 -->
+<section class="s">
+  <div class="t">01 | 문제 정의 - 장애인 개인 예산제란?</div><div class="pg">3 / 10</div>
+  <div class="sub" style="top:225px;font-size:40px;font-weight:700">바우처 일부를 개인예산으로 바꿔, 필요한 서비스를 직접 고르는 자기결정권 보장 제도</div>
+  <div style="left:94px;top:285px;font-size:30px;color:var(--num)">정해진 사업이 아니라, 본인이 배우고 싶거나 하고 싶은 일에 복지 예산을 사용합니다</div>
+
+  <div style="left:204px;top:380px;width:742px;height:230px;background:#f1f5ee;border-left:8px solid var(--g)"></div>
+  <div class="num" style="left:234px;top:420px;width:380px;height:150px;color:var(--g);text-align:left;font-family:Pretendard,sans-serif;font-weight:800;letter-spacing:-2px;font-size:112px">51.4%</div>
+  <div style="left:624px;top:445px;width:310px;font-size:36px;line-height:1.4;white-space:normal">선정자 220명 중<br><b style="position:static">113명이 중도 포기</b></div>
+
+  <div style="left:974px;top:380px;width:742px;height:230px;background:#f1f5ee;border-left:8px solid var(--g)"></div>
+  <div class="num" style="left:1004px;top:420px;width:380px;height:150px;color:var(--g);text-align:left;font-family:Pretendard,sans-serif;font-weight:800;letter-spacing:-2px;font-size:112px">75.9%</div>
+  <div style="left:1404px;top:445px;font-size:33px;line-height:1.45">그중 계획 수립 전<br><b style="position:static">단계에서 포기</b></div>
+
+  <div style="left:204px;top:645px;width:1512px;height:4px;background:#d0d0d0"></div>
+
+  <div class="num" style="left:204px;top:670px;width:140px;font-size:72px;letter-spacing:4px;color:var(--g);text-align:left">01</div>
+  <div style="left:204px;top:760px;font-size:38px;font-weight:700">예산 배분 계획의 어려움</div>
+  <div style="left:204px;top:825px;width:470px;font-size:29px;line-height:1.45;white-space:normal;word-break:keep-all;color:var(--num)">지역 서비스가 방대해 예산 배분 계획을 세우기 어렵습니다.</div>
+
+  <div class="num" style="left:720px;top:670px;width:140px;font-size:72px;letter-spacing:4px;color:var(--g);text-align:left">02</div>
+  <div style="left:720px;top:760px;font-size:38px;font-weight:700">사용 불가 항목 혼동</div>
+  <div style="left:720px;top:825px;width:470px;font-size:29px;line-height:1.45;white-space:normal;word-break:keep-all;color:var(--num)">숙박비·유류비 등 사용 불가 항목이 헷갈려 부정수급이 발생합니다.</div>
+
+  <div class="num" style="left:1236px;top:670px;width:140px;font-size:72px;letter-spacing:4px;color:var(--g);text-align:left">03</div>
+  <div style="left:1236px;top:760px;font-size:38px;font-weight:700">실무자의 업무 과부하</div>
+  <div style="left:1236px;top:825px;width:470px;font-size:29px;line-height:1.45;white-space:normal;word-break:keep-all;color:var(--num)">검색·수작업 계산에 치여 당사자 욕구를 물어볼 시간이 부족합니다.</div>
+
+  <div style="left:204px;top:970px;font-size:22px;color:#888">출처: 2026년 개인예산제 시범사업 / 이한나(2025), 양지혜(2025), 이동석 외(2024), 한국장애인재단(2025)</div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+<section class="s">
+  <div class="t">02 | 구현 상세 - 앱 소개</div><div class="pg">4 / 10</div>
+  <div style="left:204px;top:270px;font-size:38px;color:var(--num)">이를 해결하기 위해 만든</div>
+  <div style="left:198px;top:330px;font-size:150px;font-weight:800;color:var(--g);letter-spacing:-4px;line-height:1.1">온토리</div>
+  <div style="left:204px;top:520px;font-size:40px;font-weight:700">온톨로지 기반 장애인 개인예산 이용계획 시뮬레이터</div>
+  <div style="left:204px;top:610px;width:1000px;height:4px;background:#d0d0d0"></div>
+  <div style="left:204px;top:660px;font-size:30px;font-weight:700;color:var(--g)">목표</div>
+  <div style="left:204px;top:715px;width:1000px;font-size:38px;line-height:1.5;white-space:normal;word-break:keep-all">복잡했던 장애인 지원 서비스 탐색 과정을 <b style="position:static">온톨로지 기반 AI 에이전트</b>로 획기적으로 줄입니다.</div>
+  <img src="img/mascot_hi.png" style="left:1260px;top:250px;height:740px;width:583px" alt="온토리 마스코트">
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+<section class="s">
+  <div class="t">02 | 구현 상세 - 앱 시연</div><div class="pg">5 / 10</div>
+  <div onclick="event.stopPropagation()" style="left:320px;top:245px;width:1280px;height:720px;background:#f1f5ee;border:4px dashed var(--g);border-radius:24px;overflow:hidden">
+    <div style="inset:0;display:flex;align-items:center;justify-content:center;font-size:40px;color:var(--g);font-weight:700">시연 영상 (img/demo.mp4)</div>
+    <video src="img/demo.mp4" controls playsinline style="display:none;inset:0;width:100%;height:100%;background:#000" onloadeddata="this.style.display='block'"></video>
+  </div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+<section class="s">
+  <div class="t">02 | 구현 상세 - 오버뷰</div><div class="pg">6 / 10</div>
+  <div style="left:320px;top:245px;width:1280px;height:720px;background:#f1f5ee;border:4px dashed var(--g);border-radius:24px;overflow:hidden">
+    <div style="inset:0;display:flex;align-items:center;justify-content:center;font-size:40px;color:var(--g);font-weight:700">오버뷰 사진 (img/overview.png)</div>
+    <img src="img/overview.png" alt="오버뷰" style="display:none;inset:0;width:100%;height:100%;object-fit:contain;background:#fff" onload="this.style.display='block'">
+  </div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+<section class="s">
+  <div class="t">02 | 구현 상세 - 온톨로지 소개</div><div class="pg">7 / 10</div>
+  <div class="sub" style="top:225px;font-size:40px;font-weight:700">단순 RAG로는 방대한 지원·활동을 탐색하기 어려워, 온톨로지를 활용했습니다</div>
+  <div style="left:94px;top:285px;font-size:30px;color:var(--num)">온톨로지는 <b style="position:static">데이터의 관계를 그린 지도</b>입니다</div>
+  <div style="left:204px;top:375px;font-size:28px;font-weight:700;color:var(--g)">기관마다 흩어진 데이터</div>
+  <div style="left:764px;top:375px;font-size:28px;font-weight:700;color:var(--g)">하나로 묶고 관계로 연결</div>
+  <div style="left:1296px;top:375px;font-size:28px;font-weight:700;color:var(--g)">접근이 쉬운 구조화 데이터</div>
+  <div style="left:204px;top:440px;width:420px;height:100px;background:#f1f5ee;border-left:8px solid var(--g);display:flex;align-items:center;padding-left:36px;font-size:38px;font-weight:700">장애 유형</div>
+  <div style="left:204px;top:568px;width:420px;height:100px;background:#f1f5ee;border-left:8px solid var(--g);display:flex;align-items:center;padding-left:36px;font-size:38px;font-weight:700">보조기기</div>
+  <div style="left:204px;top:696px;width:420px;height:100px;background:#f1f5ee;border-left:8px solid var(--g);display:flex;align-items:center;padding-left:36px;font-size:38px;font-weight:700">복지서비스</div>
+  <div style="left:204px;top:824px;width:420px;height:100px;background:#f1f5ee;border-left:8px solid var(--g);display:flex;align-items:center;padding-left:36px;font-size:38px;font-weight:700">급여 규칙</div>
+  <div style="left:628px;top:640px;width:132px;text-align:center;font-size:90px;color:var(--g);line-height:1">→</div>
+  <div style="left:764px;top:440px;width:400px;height:484px;background:var(--g);color:#fff;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center"><b style="position:static;font-size:68px">온톨로지</b><span style="position:static;font-size:30px;margin-top:20px;line-height:1.5">장애유형 · 보조기기<br>복지서비스 · 급여 규칙<br>관계 지도</span></div>
+  <div style="left:1164px;top:640px;width:132px;text-align:center;font-size:90px;color:var(--g);line-height:1">→</div>
+  <div style="left:1296px;top:440px;width:420px;height:484px;border:6px solid var(--g);border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center"><b style="position:static;font-size:60px;color:var(--g)">AI 에이전트</b><span style="position:static;font-size:30px;margin-top:20px;line-height:1.5">관계를 따라<br>훨씬 편하게 탐색</span></div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+<section class="s">
+  <div class="t">02 | 구현 상세 - 온톨로지 시각화</div><div class="pg">8 / 10</div>
+  <div style="left:320px;top:245px;width:1280px;height:720px;background:#f1f5ee;border:4px dashed var(--g);border-radius:24px;overflow:hidden">
+    <div style="inset:0;display:flex;align-items:center;justify-content:center;font-size:40px;color:var(--g);font-weight:700">온톨로지 시각화 (img/ontology_viz.png)</div>
+    <img src="img/ontology_viz.png" alt="온톨로지 시각화" style="display:none;inset:0;width:100%;height:100%;object-fit:contain;background:#fff" onload="this.style.display='block'">
+  </div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+<section class="s">
+  <div class="t">03 | 기대 효과</div><div class="pg">9 / 10</div>
+  <div class="sub" style="top:225px;font-size:40px;font-weight:700">온토리가 가져올 변화</div>
+  <div style="left:204px;top:310px;width:480px;height:580px;background:#f1f5ee;border-left:8px solid var(--g)"></div>
+  <div style="left:248px;top:350px;font-size:30px;font-weight:700;color:var(--g)">이용자</div>
+  <div style="left:248px;top:400px;font-size:46px;font-weight:700">중도 포기 감소</div>
+  <div style="left:248px;top:480px;width:410px;height:4px;background:#d0d0d0"></div>
+  <div style="left:248px;top:520px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">지역·장애유형 기반 추천 근거를 눈으로 확인</div>
+  <div style="left:248px;top:640px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">제도를 쉽게 이용</div>
+  <div style="left:720px;top:310px;width:480px;height:580px;background:#f1f5ee;border-left:8px solid var(--g)"></div>
+  <div style="left:764px;top:350px;font-size:30px;font-weight:700;color:var(--g)">실무자</div>
+  <div style="left:764px;top:400px;font-size:46px;font-weight:700">상담에 집중</div>
+  <div style="left:764px;top:480px;width:410px;height:4px;background:#d0d0d0"></div>
+  <div style="left:764px;top:520px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">검색과 계산 부담을 덜어냄</div>
+  <div style="left:764px;top:640px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">당사자 욕구를 묻는 상담에 집중</div>
+  <div style="left:1236px;top:310px;width:480px;height:580px;background:#f1f5ee;border-left:8px solid var(--g)"></div>
+  <div style="left:1280px;top:350px;font-size:30px;font-weight:700;color:var(--g)">온톨로지 구조</div>
+  <div style="left:1280px;top:400px;font-size:46px;font-weight:700">추적 · 분류 · 확장</div>
+  <div style="left:1280px;top:480px;width:410px;height:4px;background:#d0d0d0"></div>
+  <div style="left:1280px;top:520px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">추천의 근거를 추적</div>
+  <div style="left:1280px;top:640px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">건강보험 사각지대 자동 분류</div>
+  <div style="left:1280px;top:760px;width:410px;font-size:32px;line-height:1.45;white-space:normal;word-break:keep-all">데이터와 규칙만 더하면 다른 복지 분야로 확장</div>
+  <div class="foot"></div><div class="ft">2026 FARMing-thon</div>
+</section>
+
+<!-- 7. 질의응답 -->
+<section class="s">
+  <div style="left:0;top:0;width:1920px;height:794px;background:var(--g);border-radius:0 0 48px 48px"></div>
+  <div class="pg" style="color:#fff">10 / 10</div>
+  <div class="t" style="top:618px;height:116px;font-size:88px;color:#fff">질의응답</div>
+  <div class="ft" style="color:var(--g)">2026 FARMing-thon</div>
+</section>
+
+</div>
+<div class="hint">← → / 클릭 / Space</div>
+<script>
+const st=document.getElementById('stage'),ss=[...document.querySelectorAll('.s')];let i=0;
+function fit(){const k=Math.min(innerWidth/1920,innerHeight/1080);st.style.transform=`scale(${k}) translate(-50%,-50%)`;st.style.transformOrigin='0 0';st.style.left='50%';st.style.top='50%'}
+// translate after scale shifts by 50% of the unscaled size, so center works with origin 0 0
+function go(n){i=Math.max(0,Math.min(ss.length-1,n));ss.forEach((e,j)=>e.classList.toggle('on',j==i));location.hash=i+1}
+addEventListener('resize',fit);fit();
+addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key))go(i+1);if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key))go(i-1)});
+addEventListener('click',e=>go(e.clientX<innerWidth/4?i-1:i+1));
+go((parseInt(location.hash.slice(1))||1)-1);
+</script>
+</body>
+</html>
