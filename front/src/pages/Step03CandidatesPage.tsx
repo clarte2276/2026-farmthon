@@ -13,7 +13,7 @@ import { Ontori } from "../components/common/Ontori";
 import { OntologyBadge } from "../components/common/OntologyBadge";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
-import { citationLabel, unitCostLabel } from "../planPresentation";
+import { citationLabel, SOURCE_TYPE_META, unitCostLabel } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 const TABS: { id: "all" | CandidateItem["source_type"]; label: string }[] = [
@@ -228,7 +228,14 @@ export const Step03CandidatesPage: React.FC = () => {
                         {sel && <Check className="w-3.5 h-3.5" />}
                       </span>
                       <div>
-                        <h3 className="text-sm font-extrabold text-ink leading-snug">{c.title}</h3>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${SOURCE_TYPE_META[c.source_type].badgeClass}`}
+                          >
+                            {SOURCE_TYPE_META[c.source_type].label}
+                          </span>
+                          <h3 className="text-sm font-extrabold text-ink leading-snug">{c.title}</h3>
+                        </div>
                         <p className="text-xs text-muted mt-1 leading-relaxed">{c.description}</p>
                       </div>
                     </div>

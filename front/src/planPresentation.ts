@@ -36,6 +36,15 @@ export function limitPlanCounts(items: PlanItem[], requested: number[]): number[
   return counts;
 }
 
+export const SOURCE_TYPE_META: Record<
+  PlanItem["source_type"],
+  { label: string; badgeClass: string }
+> = {
+  activity: { label: "활동·교육", badgeClass: "bg-peach text-pri border-acc/35" },
+  assistive_device: { label: "보조기기", badgeClass: "bg-sky-50 text-sky-800 border-sky-300" },
+  welfare_service: { label: "복지서비스", badgeClass: "bg-mint text-trust border-trust/30" },
+};
+
 export function citationLabel(citation: PolicyCitation): string {
   return `${citation.program_name || "사업 안내"}${citation.page_num ? ` · ${citation.page_num}쪽` : ""}`;
 }

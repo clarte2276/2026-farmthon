@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Dict, List
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -41,6 +42,21 @@ ACTIVITY_CATALOG: List[Dict[str, Any]] = [
 ]
 
 
+def _device_display_name(dev: Dict[str, Any]) -> tuple[str, str]:
+    """Return a user-friendly (title, category_label) without cryptic year suffixes."""
+    raw_name = re.sub(r"\s*\([^)]*\d{4}[^)]*\)", "", dev.get("korean_name") or "").strip() or (dev.get("korean_name") or "보조기기")
+    raw_cat = (dev.get("category_ko") or "").strip()
+    cat_label = "보조기기"
+    if raw_cat and raw_cat != "상용(신규)":
+        # Extract concise parenthesized Korean name when category is long (e.g. "...(전동침대)" -> "전동침대")
+        m_paren = re.search(r"\(([^()]{2,20})\)\s*$", raw_cat)
+        cat_label = m_paren.group(1) if m_paren else raw_cat
+    title = raw_name
+    if cat_label != "보조기기" and cat_label not in raw_name and len(raw_name) <= 24:
+        title = f"{raw_name} ({cat_label})"
+    return title, cat_label
+
+
 def _device_badges(dev: Dict[str, Any], is_low_income: bool) -> List[str]:
     badges: List[str] = []
     if is_low_income and dev.get("inferred_low_income_zero_copay"):
@@ -66,7 +82,7 @@ def ontology_enricher_node(state: PlanableAgentState) -> Dict[str, Any]:
     ]
     income = profile.get("income_bracket") or "general"
 
-    devices_res = search_assistive_devices(dcode, income_bracket=income, limit=8)
+    devices_res = search_assistive_devices(dcode, income_bracket=income, limit=30)
     services_res = search_welfare_services(dcode, limit=8)
     rules_res = get_nhis_benefit_rules(dcode)
 
@@ -185,28 +201,37 @@ def _build_grounded_candidates(state: PlanableAgentState) -> List[Dict[str, Any]
             "policy_citation": default_citation,
         })
 
-    # 2. Grounded Assistive Devices from final_ontology.ttl (top 3, diverse R4/R5/R6)
+    # 2. Grounded Assistive Devices from final_ontology.ttl (top 3, diverse titles & R4/R5/R6)
     top_devices = (onto_ctx.get("assistive_devices") or {}).get("top_devices") or []
     picked_devices: List[Dict[str, Any]] = []
-    # Try to include at least one R4/R6 device if present so user sees real ontology rules clearly
+    seen_titles: set[str] = set()
+
+    def _try_pick(dev: Dict[str, Any]) -> bool:
+        title_key = _device_display_name(dev)[0]
+        if dev in picked_devices or title_key in seen_titles:
+            return False
+        picked_devices.append(dev)
+        seen_titles.add(title_key)
+        return True
+
+    # Prefer diverse rules/programs while avoiding duplicate device names
     for pred in (
         lambda d: d.get("inferred_high_cost_preapproval") or d.get("inferred_inspection_required"),
-        lambda d: d.get("inferred_low_income_zero_copay"),
+        lambda d: d.get("subclass") != "NHISInsuredDevice" and d.get("inferred_low_income_zero_copay"),
         lambda d: True,
     ):
         for dev in top_devices:
             if len(picked_devices) >= 3:
                 break
-            if dev not in picked_devices and pred(dev):
-                picked_devices.append(dev)
+            if pred(dev) and _try_pick(dev):
                 break
     for dev in top_devices:
         if len(picked_devices) >= 3:
             break
-        if dev not in picked_devices:
-            picked_devices.append(dev)
+        _try_pick(dev)
 
     for dev in picked_devices:
+        display_title, cat_label = _device_display_name(dev)
         raw_price = dev.get("price_krw")
         if is_low_income and dev.get("inferred_low_income_zero_copay"):
             est_price = 0
@@ -231,20 +256,20 @@ def _build_grounded_candidates(state: PlanableAgentState) -> List[Dict[str, Any]
         }.get(dev.get("source_program", ""), "보조기기")
         for c in citations:
             hay = f"{c.get('program_name', '')} {c.get('summary', '')}"
-            if (dev.get("category_ko") and dev["category_ko"] in hay) or program_kw in hay:
+            if (cat_label and cat_label != "보조기기" and cat_label in hay) or program_kw in hay:
                 dev_citation = c
                 break
 
         candidates.append({
             "id": f"dev_{dev['device_id']}",
-            "title": dev["korean_name"],
-            "category": dev.get("category_ko") or "보조기기",
+            "title": display_title,
+            "category": cat_label,
             "source_type": "assistive_device",
-            "description": f"{plain_text(dev.get('source_program')) or '보조기기 안내'} · {price_note}",
+            "description": f"보조기기 · {plain_text(dev.get('source_program')) or '보조기기 안내'} · {price_note}",
             "unit_price": est_price,
             "unit_label": "대",
             "schedule_hint": "처방·승인 절차 후 지원",
-            "expected_gain": f"{dev.get('category_ko') or '보조기기'}로 일상과 활동의 불편을 크게 줄일 수 있어요.",
+            "expected_gain": f"{cat_label}로 일상과 활동의 불편을 줄일 수 있어요.",
             "related_to_vision": True,
             "ontology_badges": badges,
             "device_id": dev["device_id"],

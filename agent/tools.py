@@ -93,10 +93,44 @@ def search_assistive_devices(
         "차상위",
         "저소득",
     )
+    def _has_korean_name(dev: Dict[str, Any]) -> bool:
+        base = re.sub(r"\([^)]*\d{4}[^)]*\)", "", dev.get("korean_name") or "")
+        return len(re.findall(r"[가-힣]", base)) >= 2
+
+    def _has_clear_category(dev: Dict[str, Any]) -> bool:
+        cat = (dev.get("category_ko") or "").strip()
+        return bool(cat and cat != "상용(신규)")
+
     if is_low:
-        items.sort(key=lambda x: (0 if x["inferred_low_income_zero_copay"] else 1, -(x["price_krw"] or 0)))
+        items.sort(
+            key=lambda x: (
+                0 if x["inferred_low_income_zero_copay"] else 1,
+                0 if _has_korean_name(x) else 1,
+                0 if _has_clear_category(x) else 1,
+                0 if x["subclass"] == "NHISInsuredDevice" else (1 if x["subclass"] == "MOHWGrantDevice" else 2),
+                -(x["price_krw"] or 0),
+            )
+        )
     else:
-        items.sort(key=lambda x: (0 if x["subclass"] == "NHISInsuredDevice" else 1, -(x["price_krw"] or 0)))
+        items.sort(
+            key=lambda x: (
+                0 if _has_korean_name(x) else 1,
+                0 if _has_clear_category(x) else 1,
+                0 if x["subclass"] == "NHISInsuredDevice" else (1 if x["subclass"] == "MOHWGrantDevice" else 2),
+                -(x["price_krw"] or 0),
+            )
+        )
+
+    top_devices: List[Dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for d in items:
+        key = (d["subclass"], d["korean_name"])
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        top_devices.append(d)
+        if len(top_devices) >= limit:
+            break
 
     return {
         "disability_code": code,
@@ -107,7 +141,7 @@ def search_assistive_devices(
             "low_income_zero_copay_count_R5": sum(1 for x in items if x["inferred_low_income_zero_copay"]),
             "high_cost_nhis_preapproval_count_R6": sum(1 for x in items if x["inferred_high_cost_preapproval"]),
         },
-        "top_devices": items[:limit],
+        "top_devices": top_devices,
     }
 
 

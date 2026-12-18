@@ -10,7 +10,7 @@ import { OntologyBadge } from "../components/common/OntologyBadge";
 import { PlanTabs } from "../components/common/PlanTabs";
 import { MobileShell } from "../components/layout/MobileShell";
 import { StepHeader } from "../components/layout/StepHeader";
-import { hasPendingCosts, itemCostLabel, PENDING_COST_NOTE } from "../planPresentation";
+import { hasPendingCosts, itemCostLabel, PENDING_COST_NOTE, SOURCE_TYPE_META } from "../planPresentation";
 import { usePlanStore } from "../store/usePlanStore";
 
 export const Step04PlansPage: React.FC = () => {
@@ -181,7 +181,14 @@ export const Step04PlansPage: React.FC = () => {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-ink">{it.title}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${SOURCE_TYPE_META[it.source_type].badgeClass}`}
+                        >
+                          {SOURCE_TYPE_META[it.source_type].label}
+                        </span>
+                        <span className="text-sm font-extrabold text-ink">{it.title}</span>
+                      </div>
                       <div className="text-[11px] text-muted mt-0.5">
                         {it.unit_price != null && it.unit_price > 0
                           ? `${formatWon(it.unit_price)} × ${it.count}${it.unit_label}`
